@@ -6,7 +6,9 @@ from typing import Any
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
-from chronos.db.queries import get_entries_by_ids, get_entry, list_entries
+import json
+
+from chronos.db.queries import get_candidate, get_entries_by_ids, get_entry, list_candidates, list_entries, mark_candidate_promoted, upsert_entity
 from chronos.indexer.librarian import answer as librarian_answer
 from chronos.indexer.vision import bytes_to_data_uri, describe_image
 from chronos.ingestion.pipeline import ingest_journal
@@ -105,6 +107,35 @@ async def search(
     synthesized = await librarian_answer(q, entries)
     sources = [{"entry_id": e["id"], "timestamp": e["timestamp"], "summary": e.get("summary")} for e in entries]
     return {"query": q, "answer": synthesized, "sources": sources}
+
+
+class PromoteEntityRequest(BaseModel):
+    name: str
+    category: str = "Person"
+
+
+@app.post("/entities/promote")
+async def promote_entity(body: PromoteEntityRequest) -> dict[str, Any]:
+    """Manually promote a candidate entity to a full dossier, bypassing the threshold."""
+    from chronos.indexer.dossier import sweep_and_promote
+    candidate = await get_candidate(body.name, body.category)
+    if candidate is None:
+        raise HTTPException(status_code=404, detail=f"No candidate found for '{body.name}' ({body.category})")
+    if candidate["status"] == "promoted":
+        return {"name": body.name, "category": body.category, "status": "already_promoted", "dossier_path": None}
+    vault_paths = json.loads(candidate["vault_paths"])
+    dossier_path = await sweep_and_promote(body.name, body.category, vault_paths)
+    await mark_candidate_promoted(body.name, body.category)
+    await upsert_entity(body.name, body.category, dossier_path)
+    return {"name": body.name, "category": body.category, "status": "promoted", "dossier_path": dossier_path}
+
+
+@app.get("/entities/candidates")
+async def list_entity_candidates(
+    status: str | None = Query(None, description="Filter by status: 'candidate' or 'promoted'"),
+) -> list[dict[str, Any]]:
+    """List all entity candidates, ordered by mention count descending."""
+    return await list_candidates(status=status)
 
 
 class DeepSearchRequest(BaseModel):

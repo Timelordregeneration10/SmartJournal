@@ -40,6 +40,19 @@ CREATE TABLE IF NOT EXISTS entry_entities (
 );
 """
 
+CREATE_ENTITY_CANDIDATES = """
+CREATE TABLE IF NOT EXISTS entity_candidates (
+    name          TEXT     NOT NULL,
+    category      TEXT     NOT NULL DEFAULT 'Person',
+    mention_count INTEGER  NOT NULL DEFAULT 1,
+    vault_paths   TEXT     NOT NULL DEFAULT '[]',
+    status        TEXT     NOT NULL DEFAULT 'candidate',
+    first_seen    DATETIME NOT NULL,
+    last_seen     DATETIME NOT NULL,
+    PRIMARY KEY (name, category)
+);
+"""
+
 
 async def init_db() -> None:
     settings.ensure_dirs()
@@ -48,6 +61,7 @@ async def init_db() -> None:
         await db.execute(CREATE_ENTRIES)
         await db.execute(CREATE_ENTITIES)
         await db.execute(CREATE_ENTRY_ENTITIES)
+        await db.execute(CREATE_ENTITY_CANDIDATES)
 
         # Add entry_type column to existing databases (safe to run multiple times)
         existing_cols = {

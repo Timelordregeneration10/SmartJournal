@@ -9,6 +9,7 @@ from chronos.config import settings
 from chronos.db import queries
 from chronos.db.schema import init_db
 from chronos.indexer.agent import index_session
+from chronos.indexer.dossier import sweep_and_promote
 from chronos.vault.writer import append_journal, append_chat_exchange
 from chronos.vector.store import upsert
 
@@ -33,7 +34,7 @@ async def ingest_journal(raw_text: str, timestamp: datetime | None = None) -> st
     entry_id = await queries.insert_entry(timestamp, vault_path, entry_type="journal")
     logger.info("Journal entry created: %s", entry_id)
 
-    await _run_indexer(entry_id, raw_text, timestamp)
+    await _run_indexer(entry_id, raw_text, timestamp, vault_path)
     return entry_id
 
 
@@ -92,9 +93,7 @@ async def index_pending_chat() -> int:
         for entry in session_entries:
             await queries.update_entry_index(entry["id"], result.summary, result.sentiment)
             for entity in result.entities:
-                dossier_path = _write_dossier(entity.name, entity.category, entity.facts)
-                entity_id = await queries.upsert_entity(entity.name, entity.category, dossier_path)
-                await queries.link_entry_entity(entry["id"], entity_id, ", ".join(entity.facts[:2]))
+                await _handle_entity(entity, entry["vault_path"], entry["id"])
             try:
                 await upsert(entry["id"], result.summary, ts)
             except Exception:
@@ -171,8 +170,33 @@ def _write_dossier(name: str, category: str, facts: list[str]) -> str:
     return str(path.relative_to(settings.data_dir))
 
 
-async def _run_indexer(entry_id: str, raw_text: str, timestamp: datetime) -> None:
-    """Shared indexing logic: AI extract → SQLite update → entity dossiers → vector."""
+async def _handle_entity(entity, vault_path: str, entry_id: str) -> None:
+    """Route an extracted entity through the candidate/promotion logic."""
+    mention_count, vault_paths, status = await queries.upsert_candidate(
+        entity.name, entity.category, vault_path
+    )
+
+    if status == "promoted":
+        # Already has a full dossier — just append new facts
+        dossier_path = _write_dossier(entity.name, entity.category, entity.facts)
+        entity_id = await queries.upsert_entity(entity.name, entity.category, dossier_path)
+        await queries.link_entry_entity(entry_id, entity_id, ", ".join(entity.facts[:2]))
+
+    elif mention_count >= settings.entity_promotion_threshold:
+        # Just crossed the threshold — sweep all vault paths and synthesize a dossier
+        try:
+            dossier_path = await sweep_and_promote(entity.name, entity.category, vault_paths)
+        except Exception:
+            logger.exception("Dossier sweep failed for %s", entity.name)
+            return
+        await queries.mark_candidate_promoted(entity.name, entity.category)
+        entity_id = await queries.upsert_entity(entity.name, entity.category, dossier_path)
+        await queries.link_entry_entity(entry_id, entity_id, ", ".join(entity.facts[:2]))
+    # else: still a candidate, nothing further to do
+
+
+async def _run_indexer(entry_id: str, raw_text: str, timestamp: datetime, vault_path: str) -> None:
+    """Shared indexing logic: AI extract → SQLite update → entity candidate routing → vector."""
     try:
         result = await index_session(raw_text, timestamp)
     except Exception:
@@ -182,9 +206,7 @@ async def _run_indexer(entry_id: str, raw_text: str, timestamp: datetime) -> Non
     await queries.update_entry_index(entry_id, result.summary, result.sentiment)
 
     for entity in result.entities:
-        dossier_path = _write_dossier(entity.name, entity.category, entity.facts)
-        entity_id = await queries.upsert_entity(entity.name, entity.category, dossier_path)
-        await queries.link_entry_entity(entry_id, entity_id, ", ".join(entity.facts[:2]))
+        await _handle_entity(entity, vault_path, entry_id)
 
     try:
         await upsert(entry_id, result.summary, timestamp)

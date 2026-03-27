@@ -41,7 +41,7 @@ uv run chronos bot
 5. **Deep Search Cache** (`data/cache/deep_searches.json`) — 24h TTL cache for `/deep-search` results, keyed by MD5 of query+date_range
 
 **Two ingestion paths (`chronos/ingestion/pipeline.py`):**
-- **Journal** (`ingest_journal`): called by `POST /ingest` → vault write → SQLite insert → immediate AI indexing → entity dossiers → LanceDB upsert
+- **Journal** (`ingest_journal`): called by `POST /ingest` → vault write → SQLite insert → immediate AI indexing → entity candidate routing → LanceDB upsert
 - **Chat** (`save_chat_exchange`): called by Telegram bot per message → vault write → SQLite insert (unindexed). Indexing deferred.
 
 **Chat indexing scheduler** (`ingestion/scheduler.py`): runs `index_pending_chat()` every `CHAT_INDEX_INTERVAL_HOURS` (default 8). Groups unindexed chat entries into 60-min sessions and runs the same AI indexer.
@@ -61,7 +61,13 @@ uv run chronos bot
 - `GET /vault/journal/{date}` — journal vault file for a date
 - `GET /vault/chat/{date}` — chat vault file for a date
 - `GET /vault/{date}` — alias for journal vault (backwards compat)
+- `POST /entities/promote` — manually promote a candidate entity to a full dossier (bypasses threshold)
+- `GET /entities/candidates` — list candidate table; filter by `?status=candidate|promoted`
+
+**Shadow Index / Entity Candidates** (`db/schema.py` table `entity_candidates`): extracted entities are logged as candidates (mention_count, vault_paths JSON list, status). When `mention_count` hits `ENTITY_PROMOTION_THRESHOLD` (default 3), the **Dossier Agent** (`indexer/dossier.py`) sweeps all vault paths and synthesizes a full JSON profile. Already-promoted entities skip the candidate check and update their dossier directly. Users can also force-promote via `POST /entities/promote`.
 
 **Shared indexer utilities** (`indexer/librarian.py`): `_find_entity_facts(query)` — scans entity dossiers for name matches; imported directly by other indexers (e.g. `deep_search.py`).
 
 **Key config** (`chronos/config.py`): all settings come from `.env` via `pydantic-settings`. Copy `.env.example` to `.env` and fill in `OPENAI_API_KEY` and `TELEGRAM_BOT_TOKEN`.
+
+**Testing gotcha:** `patch.object(settings, ...)` fails on Pydantic BaseSettings (no `__delattr__`). Instead use `patch("chronos.db.queries.settings", MagicMock(db_path=...))` to swap the whole object. Also: lazy imports inside function bodies (`from module import func`) must be patched at the source module (`chronos.indexer.dossier.sweep_and_promote`), not the caller.

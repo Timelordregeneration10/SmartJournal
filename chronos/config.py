@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     data_dir: Path = Path("./data")
     session_heartbeat_minutes: int = 20
     chat_index_interval_hours: int = 8
+    entity_promotion_threshold: int = 3
 
     # "conversational" — bot replies to every message
     # "treehole"       — bot only listens and saves, no replies
