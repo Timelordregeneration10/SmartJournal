@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+
+from chronos.config import settings
+from chronos.db import queries
+from chronos.db.schema import init_db
+from chronos.indexer.agent import index_session
+from chronos.vault.writer import append_journal, append_chat_exchange
+from chronos.vector.store import upsert
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Journal path — write + immediate indexing
+# ---------------------------------------------------------------------------
+
+async def ingest_journal(raw_text: str, timestamp: datetime | None = None) -> str:
+    """Journal pipeline: vault write → SQLite insert → immediate AI index → vector store.
+
+    Returns the created entry_id.
+    """
+    if timestamp is None:
+        timestamp = datetime.now(timezone.utc)
+
+    await init_db()
+
+    vault_path = append_journal(raw_text, timestamp)
+    entry_id = await queries.insert_entry(timestamp, vault_path, entry_type="journal")
+    logger.info("Journal entry created: %s", entry_id)
+
+    await _run_indexer(entry_id, raw_text, timestamp)
+    return entry_id
+
+
+# ---------------------------------------------------------------------------
+# Chat path — vault write only (indexing handled by scheduler)
+# ---------------------------------------------------------------------------
+
+async def save_chat_exchange(
+    user_text: str,
+    bot_reply: str,
+    timestamp: datetime | None = None,
+) -> str:
+    """Chat pipeline: append exchange to chat vault + unindexed SQLite record.
+
+    No AI indexing — that is deferred to the scheduler.
+    Returns the created entry_id.
+    """
+    if timestamp is None:
+        timestamp = datetime.now(timezone.utc)
+
+    await init_db()
+
+    vault_path = append_chat_exchange(user_text, bot_reply, timestamp)
+    entry_id = await queries.insert_entry(timestamp, vault_path, entry_type="chat")
+    logger.debug("Chat exchange saved: %s", entry_id)
+    return entry_id
+
+
+# ---------------------------------------------------------------------------
+# Scheduled chat indexing
+# ---------------------------------------------------------------------------
+
+async def index_pending_chat() -> int:
+    """Find all unindexed chat entries, group them into sessions, and index each session.
+
+    Returns the number of entries indexed.
+    """
+    await init_db()
+    pending = await queries.list_unindexed_chat_entries()
+    if not pending:
+        return 0
+
+    sessions = _group_into_sessions(pending, gap_minutes=60)
+    indexed = 0
+    for session_entries in sessions:
+        raw_text = _read_session_text(session_entries)
+        if not raw_text.strip():
+            continue
+        ts = datetime.fromisoformat(session_entries[0]["timestamp"])
+        try:
+            result = await index_session(raw_text, ts)
+        except Exception:
+            logger.exception("Indexer failed for chat session starting at %s", ts)
+            continue
+
+        for entry in session_entries:
+            await queries.update_entry_index(entry["id"], result.summary, result.sentiment)
+            for entity in result.entities:
+                dossier_path = _write_dossier(entity.name, entity.category, entity.facts)
+                entity_id = await queries.upsert_entity(entity.name, entity.category, dossier_path)
+                await queries.link_entry_entity(entry["id"], entity_id, ", ".join(entity.facts[:2]))
+            try:
+                await upsert(entry["id"], result.summary, ts)
+            except Exception:
+                logger.exception("Vector upsert failed for chat entry %s", entry["id"])
+            indexed += 1
+
+    logger.info("Indexed %d pending chat entries.", indexed)
+    return indexed
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _group_into_sessions(
+    entries: list[dict],
+    gap_minutes: int = 60,
+) -> list[list[dict]]:
+    """Group entries into sessions where consecutive entries are within gap_minutes."""
+    from datetime import timedelta
+
+    sessions: list[list[dict]] = []
+    current: list[dict] = []
+    for entry in entries:
+        ts = datetime.fromisoformat(entry["timestamp"])
+        if current:
+            prev_ts = datetime.fromisoformat(current[-1]["timestamp"])
+            if ts - prev_ts > timedelta(minutes=gap_minutes):
+                sessions.append(current)
+                current = []
+        current.append(entry)
+    if current:
+        sessions.append(current)
+    return sessions
+
+
+def _read_session_text(entries: list[dict]) -> str:
+    """Read vault content for a list of entries and concatenate."""
+    parts: list[str] = []
+    for entry in entries:
+        path = settings.data_dir / entry["vault_path"]
+        if path.exists():
+            parts.append(path.read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
+
+def _write_dossier(name: str, category: str, facts: list[str]) -> str:
+    """Write or update a JSON dossier file for an entity. Returns relative path."""
+    slug = name.lower().replace(" ", "_")
+    folder = (
+        settings.entities_dir / "people"
+        if category == "Person"
+        else settings.entities_dir / category.lower()
+    )
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{slug}.json"
+
+    existing: dict = {}
+    if path.exists():
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            pass
+
+    existing.setdefault("name", name)
+    existing.setdefault("category", category)
+    existing_facts: list[str] = existing.get("facts", [])
+    for fact in facts:
+        if fact not in existing_facts:
+            existing_facts.append(fact)
+    existing["facts"] = existing_facts
+
+    path.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
+    return str(path.relative_to(settings.data_dir))
+
+
+async def _run_indexer(entry_id: str, raw_text: str, timestamp: datetime) -> None:
+    """Shared indexing logic: AI extract → SQLite update → entity dossiers → vector."""
+    try:
+        result = await index_session(raw_text, timestamp)
+    except Exception:
+        logger.exception("Indexer failed for entry %s", entry_id)
+        return
+
+    await queries.update_entry_index(entry_id, result.summary, result.sentiment)
+
+    for entity in result.entities:
+        dossier_path = _write_dossier(entity.name, entity.category, entity.facts)
+        entity_id = await queries.upsert_entity(entity.name, entity.category, dossier_path)
+        await queries.link_entry_entity(entry_id, entity_id, ", ".join(entity.facts[:2]))
+
+    try:
+        await upsert(entry_id, result.summary, timestamp)
+    except Exception:
+        logger.exception("Vector upsert failed for entry %s", entry_id)

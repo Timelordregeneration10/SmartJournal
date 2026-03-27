@@ -1,0 +1,67 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+Project Chronos — a local-first journaling engine. Users send messages via Telegram (or a REST API) and the system automatically groups them into sessions, indexes them with GPT-4o-mini, and stores them across a 4-layer storage model.
+
+## Commands
+
+```bash
+# Install dependencies
+uv sync
+
+# Run all tests
+uv run pytest
+
+# Run a single test file
+uv run pytest tests/test_session.py -v
+
+# Ingest a text file through the full pipeline (no Telegram needed)
+uv run chronos ingest tests/fixtures/sample_session.txt
+
+# Start both the API server and Telegram bot together
+uv run chronos start
+
+# Start them individually
+uv run chronos api
+uv run chronos bot
+```
+
+## Architecture
+
+**4-layer storage model:**
+1. **Vault** — raw Markdown, source of truth; split by mode:
+   - Journal: `data/vault/journal/YYYY-MM-DD.md`
+   - Chat: `data/vault/chat/YYYY-MM-DD.md` (format: `**User:** / **Chronos:**` exchange blocks)
+2. **SQLite** (`data/db/chronos.db`) — structured metadata: entries (`entry_type`: `journal`|`chat`), entities, entry_entities
+3. **LanceDB** (`data/lance/`) — vector embeddings of entry summaries (OpenAI `text-embedding-3-small`)
+4. **Entity Dossiers** (`data/entities/people/<slug>.json`) — per-person JSON files updated on every mention
+5. **Deep Search Cache** (`data/cache/deep_searches.json`) — 24h TTL cache for `/deep-search` results, keyed by MD5 of query+date_range
+
+**Two ingestion paths (`chronos/ingestion/pipeline.py`):**
+- **Journal** (`ingest_journal`): called by `POST /ingest` → vault write → SQLite insert → immediate AI indexing → entity dossiers → LanceDB upsert
+- **Chat** (`save_chat_exchange`): called by Telegram bot per message → vault write → SQLite insert (unindexed). Indexing deferred.
+
+**Chat indexing scheduler** (`ingestion/scheduler.py`): runs `index_pending_chat()` every `CHAT_INDEX_INTERVAL_HOURS` (default 8). Groups unindexed chat entries into 60-min sessions and runs the same AI indexer.
+
+**Telegram bot** (`ingestion/telegram_bot.py`):
+- Buffers messages in `SessionManager` (`ingestion/session.py`) for conversation context (cleared after `SESSION_HEARTBEAT_MINUTES` of silence, default 20)
+- `BOT_MODE=conversational` — bot replies via GPT using session context (`indexer/responder.py`)
+- `BOT_MODE=treehole` — bot only listens, no replies
+- Photos: described via GPT-4o vision (`indexer/vision.py`), with fallback to file metadata
+
+**API endpoints** (`ingestion/api.py`):
+- `POST /ingest` — journal path (immediate full index)
+- `POST /ingest/photo` — multipart upload; vision-describes the image then runs journal pipeline
+- `POST /deep-search` — multi-agent fan-out search: parallel quarterly workers → synthesized "story arc" narrative; results cached 24h at `data/cache/deep_searches.json`
+- `GET /entries` — list entries (filter by `?date=YYYY-MM-DD`)
+- `GET /entries/{id}` — entry detail + raw vault content
+- `GET /vault/journal/{date}` — journal vault file for a date
+- `GET /vault/chat/{date}` — chat vault file for a date
+- `GET /vault/{date}` — alias for journal vault (backwards compat)
+
+**Shared indexer utilities** (`indexer/librarian.py`): `_find_entity_facts(query)` — scans entity dossiers for name matches; imported directly by other indexers (e.g. `deep_search.py`).
+
+**Key config** (`chronos/config.py`): all settings come from `.env` via `pydantic-settings`. Copy `.env.example` to `.env` and fill in `OPENAI_API_KEY` and `TELEGRAM_BOT_TOKEN`.

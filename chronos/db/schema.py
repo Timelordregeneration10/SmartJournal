@@ -1,0 +1,60 @@
+import aiosqlite
+from chronos.config import settings
+
+CREATE_ENTRIES = """
+CREATE TABLE IF NOT EXISTS entries (
+    id          TEXT PRIMARY KEY,
+    timestamp   DATETIME NOT NULL,
+    vault_path  TEXT NOT NULL,
+    entry_type  TEXT NOT NULL DEFAULT 'journal',
+    summary     TEXT,
+    sentiment   REAL,
+    indexed_at  DATETIME
+);
+"""
+
+# Migration: add entry_type to existing databases that lack it
+MIGRATE_ENTRY_TYPE = """
+ALTER TABLE entries ADD COLUMN entry_type TEXT NOT NULL DEFAULT 'journal';
+"""
+
+CREATE_ENTITIES = """
+CREATE TABLE IF NOT EXISTS entities (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    category     TEXT NOT NULL,
+    dossier_path TEXT,
+    created_at   DATETIME NOT NULL,
+    updated_at   DATETIME NOT NULL
+);
+"""
+
+CREATE_ENTRY_ENTITIES = """
+CREATE TABLE IF NOT EXISTS entry_entities (
+    entry_id        TEXT NOT NULL,
+    entity_id       TEXT NOT NULL,
+    mention_context TEXT,
+    PRIMARY KEY (entry_id, entity_id),
+    FOREIGN KEY (entry_id)  REFERENCES entries(id),
+    FOREIGN KEY (entity_id) REFERENCES entities(id)
+);
+"""
+
+
+async def init_db() -> None:
+    settings.ensure_dirs()
+    async with aiosqlite.connect(settings.db_path) as db:
+        await db.execute("PRAGMA journal_mode=WAL;")
+        await db.execute(CREATE_ENTRIES)
+        await db.execute(CREATE_ENTITIES)
+        await db.execute(CREATE_ENTRY_ENTITIES)
+
+        # Add entry_type column to existing databases (safe to run multiple times)
+        existing_cols = {
+            row[1]
+            async for row in await db.execute("PRAGMA table_info(entries)")
+        }
+        if "entry_type" not in existing_cols:
+            await db.execute(MIGRATE_ENTRY_TYPE)
+
+        await db.commit()
