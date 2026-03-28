@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     def entities_dir(self) -> Path:
         return self.data_dir / "entities"
 
+    @property
+    def rollups_dir(self) -> Path:
+        return self.data_dir / "vault" / "rollups"
+
     def ensure_dirs(self) -> None:
         for d in (
             self.vault_journal_dir,
@@ -53,6 +57,7 @@ class Settings(BaseSettings):
             self.db_path.parent,
             self.lance_dir,
             self.entities_dir / "people",
+            self.rollups_dir,
         ):
             d.mkdir(parents=True, exist_ok=True)
 

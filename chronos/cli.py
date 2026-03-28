@@ -43,7 +43,7 @@ def _bot(_args: list[str]) -> None:
 def _start(_args: list[str]) -> None:
     import uvicorn
     from chronos.config import settings
-    from chronos.ingestion.scheduler import run_scheduler
+    from chronos.ingestion.scheduler import run_rollup_scheduler, run_scheduler
     from chronos.ingestion.telegram_bot import run_bot_async
 
     async def _run() -> None:
@@ -54,11 +54,46 @@ def _start(_args: list[str]) -> None:
             log_level="info",
         )
         server = uvicorn.Server(config)
-        await asyncio.gather(server.serve(), run_bot_async(), run_scheduler())
+        await asyncio.gather(server.serve(), run_bot_async(), run_scheduler(), run_rollup_scheduler())
 
     import logging
     logging.basicConfig(level=logging.INFO)
     asyncio.run(_run())
+
+
+def _rollup(args: list[str]) -> None:
+    from chronos.indexer.rollup import backfill_rollups, generate_rollup
+
+    backfill = "--backfill" in args
+    month_args = [a for a in args if not a.startswith("--")]
+
+    if backfill:
+        results = asyncio.run(backfill_rollups(overwrite=False))
+        if results:
+            print(f"Backfill: {len(results)} rollup(s) generated.")
+            for m in results:
+                print(f"  {m}")
+        else:
+            print("Backfill: no missing rollups found.")
+        return
+
+    if month_args:
+        month = month_args[0]
+    else:
+        from datetime import date, timedelta
+        first = date.today().replace(day=1)
+        month = (first - timedelta(days=1)).strftime("%Y-%m")
+
+    try:
+        path = asyncio.run(generate_rollup(month))
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    if path:
+        print(f"Rollup written: {path}")
+    else:
+        print(f"No indexed entries for {month} — rollup not generated.")
 
 
 def _export(args: list[str]) -> None:
@@ -112,6 +147,7 @@ COMMANDS = {
     "start": (_start, "start              — start both the API server and Telegram bot"),
     "export": (_export, "export [out.zip]   — export all journal data to a ZIP archive"),
     "import": (_import, "import <export.zip> [--force] [--no-reembed]  — restore from ZIP"),
+    "rollup": (_rollup, "rollup [YYYY-MM] [--backfill]  — generate monthly narrative rollup(s)"),
 }
 
 

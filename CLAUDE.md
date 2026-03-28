@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Project Chronos — a local-first journaling engine. Users send messages via Telegram (or a REST API) and the system automatically groups them into sessions, indexes them with GPT-4o-mini, and stores them across a 4-layer storage model.
+Project Chronos — a local-first journaling engine. Users send messages via Telegram (or a REST API) and the system automatically groups them into sessions, indexes them with GPT-4o-mini, and stores them across a 5-layer storage model.
 
 ## Commands
 
@@ -27,6 +27,10 @@ uv run chronos start
 # Start them individually
 uv run chronos api
 uv run chronos bot
+
+# Generate monthly rollup for previous month (or backfill all missing)
+uv run chronos rollup
+uv run chronos rollup --backfill
 ```
 
 ## Architecture
@@ -35,6 +39,7 @@ uv run chronos bot
 1. **Vault** — raw Markdown, source of truth; split by mode:
    - Journal: `data/vault/journal/YYYY-MM-DD.md`
    - Chat: `data/vault/chat/YYYY-MM-DD.md` (format: `**User:** / **Chronos:**` exchange blocks)
+   - Rollups: `data/vault/rollups/YYYY-MM.md` — LLM-synthesized monthly narrative (400–800 words); YAML frontmatter + structured prose sections; auto-included in export/import
 2. **SQLite** (`data/db/chronos.db`) — structured metadata: entries (`entry_type`: `journal`|`chat`), entities, entry_entities
 3. **LanceDB** (`data/lance/`) — vector embeddings of entry summaries (OpenAI `text-embedding-3-small`)
 4. **Entity Dossiers** (`data/entities/people/<slug>.json`) — per-person JSON files updated on every mention
@@ -44,7 +49,7 @@ uv run chronos bot
 - **Journal** (`ingest_journal`): called by `POST /ingest` → vault write → SQLite insert → immediate AI indexing → entity candidate routing → LanceDB upsert
 - **Chat** (`save_chat_exchange`): called by Telegram bot per message → vault write → SQLite insert (unindexed). Indexing deferred.
 
-**Chat indexing scheduler** (`ingestion/scheduler.py`): runs `index_pending_chat()` every `CHAT_INDEX_INTERVAL_HOURS` (default 8). Groups unindexed chat entries into 60-min sessions and runs the same AI indexer.
+**Chat indexing scheduler** (`ingestion/scheduler.py`): runs `index_pending_chat()` every `CHAT_INDEX_INTERVAL_HOURS` (default 8). Also runs `run_rollup_scheduler()` (backfills missing monthly rollups on startup, then daily check on first 3 days of a new month).
 
 **Telegram bot** (`ingestion/telegram_bot.py`):
 - Buffers messages in `SessionManager` (`ingestion/session.py`) for conversation context (cleared after `SESSION_HEARTBEAT_MINUTES` of silence, default 20)
@@ -70,10 +75,12 @@ uv run chronos bot
 
 **Temporal Reconciler** (`indexer/temporal.py`): `resolve_fuzzy_date(text, fuzzy_date)` — vector-searches existing entries for temporal anchors, calls GPT to suggest a specific ISO date. Used by `POST /resolve-time`.
 
+**Monthly Rollup generation** (`indexer/rollup.py`): `generate_rollup(month)` — fetches indexed entries for YYYY-MM, calls GPT (max_tokens=1500), writes structured narrative to `data/vault/rollups/YYYY-MM.md`. `backfill_rollups()` generates all missing complete past months. `full_search` uses rollup-first formatting: months with a rollup file emit a single `[YYYY-MM rollup]` block instead of per-entry lines.
+
 **Shared indexer utilities** (`indexer/librarian.py`): `_find_entity_facts(query)` — scans entity dossiers for name matches; imported directly by other indexers (e.g. `deep_search.py`).
 
 **Key config** (`chronos/config.py`): all settings come from `.env` via `pydantic-settings`. Copy `.env.example` to `.env` and fill in `OPENAI_API_KEY` and `TELEGRAM_BOT_TOKEN`.
 
-**Testing gotcha:** `patch.object(settings, ...)` fails on Pydantic BaseSettings (no `__delattr__`). Instead use `patch("chronos.db.queries.settings", MagicMock(db_path=...))` to swap the whole object. Also: lazy imports inside function bodies (`from module import func`) must be patched at the source module (`chronos.indexer.dossier.sweep_and_promote`), not the caller.
+**Testing gotcha:** `patch.object(settings, ...)` fails on Pydantic BaseSettings (no `__delattr__`). Instead use `patch("chronos.db.queries.settings", MagicMock(db_path=...))` to swap the whole object. Also: lazy imports inside function bodies (`from module import func`) must be patched at the source module (`chronos.indexer.dossier.sweep_and_promote`), not the caller. To make module-level names patchable, import them at the top of the module (not inside functions) — see `chronos/indexer/rollup.py` importing `get_date_range`/`list_entries_range` at module level for this reason.
 
 **Schema migrations:** To add a column to an existing table, add `ALTER TABLE ... ADD COLUMN ...` DDL and guard it with a `PRAGMA table_info(<table>)` check inside `init_db()` — see `MIGRATE_ENTRY_TYPE` and `MIGRATE_IS_FUZZY` in `db/schema.py` as the pattern to follow.

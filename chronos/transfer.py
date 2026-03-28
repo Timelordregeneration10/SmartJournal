@@ -27,6 +27,13 @@ async def _entry_count() -> int:
     return row[0] if row else 0
 
 
+async def _rollup_count() -> int:
+    """Return number of .md files in the rollups directory."""
+    if not settings.rollups_dir.exists():
+        return 0
+    return sum(1 for _ in settings.rollups_dir.glob("*.md"))
+
+
 async def _entity_count() -> int:
     """Return number of rows in the entities table."""
     if not settings.db_path.exists():
@@ -45,12 +52,14 @@ async def export_data(output_path: Path) -> dict[str, Any]:
     """
     entry_count = await _entry_count()
     entity_count = await _entity_count()
+    rollup_count = await _rollup_count()
 
     manifest = {
         "version": EXPORT_VERSION,
         "export_at": datetime.now(timezone.utc).isoformat(),
         "entry_count": entry_count,
         "entity_count": entity_count,
+        "rollup_count": rollup_count,
     }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,10 +84,14 @@ async def export_data(output_path: Path) -> dict[str, Any]:
                 rel = json_file.relative_to(settings.data_dir)
                 zf.write(json_file, arcname=str(rel))
 
-    logger.info("Exported %d entries, %d entities to %s", entry_count, entity_count, output_path)
+    logger.info(
+        "Exported %d entries, %d entities, %d rollups to %s",
+        entry_count, entity_count, rollup_count, output_path,
+    )
     return {
         "entry_count": entry_count,
         "entity_count": entity_count,
+        "rollup_count": rollup_count,
         "output_path": str(output_path),
     }
 
@@ -122,6 +135,7 @@ async def import_data(
             )
 
         entry_count: int = manifest.get("entry_count", 0)
+        rollup_count: int = manifest.get("rollup_count", 0)
 
         # Ensure destination directories exist
         settings.ensure_dirs()
@@ -143,6 +157,7 @@ async def import_data(
 
     return {
         "entry_count": entry_count,
+        "rollup_count": rollup_count,
         "embedded_count": embedded_count,
         "reembedded": reembed,
     }

@@ -132,6 +132,54 @@ def _format_summaries(entries: list[dict]) -> str:
     return combined[:MAX_SUMMARY_CHARS]
 
 
+def _load_rollup_context(months: list[str]) -> dict[str, str]:
+    """For each YYYY-MM in months, load rollup prose if a rollup file exists.
+
+    Returns a dict mapping YYYY-MM -> narrative_text for covered months only.
+    """
+    from chronos.indexer.rollup import load_rollup
+    result: dict[str, str] = {}
+    for month in months:
+        narrative = load_rollup(month)
+        if narrative and narrative.strip():
+            result[month] = narrative
+    return result
+
+
+def _format_summaries_with_rollups(
+    entries: list[dict],
+    rollup_context: dict[str, str],
+) -> str:
+    """Rollup-first formatting: substitute rollup prose for months that have one.
+
+    For months present in rollup_context, emit a single compact block:
+        [YYYY-MM rollup] <narrative>
+    For months without a rollup, fall back to per-entry [YYYY-MM-DD] lines.
+
+    Combined output is truncated to MAX_SUMMARY_CHARS.
+    """
+    # Group months in chronological order
+    all_months = sorted({e["timestamp"][:7] for e in entries})
+    lines: list[str] = []
+    entry_by_month: dict[str, list[dict]] = {}
+    for e in entries:
+        m = e["timestamp"][:7]
+        entry_by_month.setdefault(m, []).append(e)
+
+    for month in all_months:
+        if month in rollup_context:
+            lines.append(f"[{month} rollup] {rollup_context[month]}")
+        else:
+            for e in sorted(entry_by_month.get(month, []), key=lambda x: x["timestamp"]):
+                summary = e.get("summary")
+                if not summary:
+                    continue
+                lines.append(f"[{e['timestamp'][:10]}] {summary}")
+
+    combined = "\n".join(lines)
+    return combined[:MAX_SUMMARY_CHARS]
+
+
 def _confidence_score(entries: list[dict]) -> float:
     """Structural confidence: fraction of entries that have a non-null summary."""
     if not entries:
@@ -208,8 +256,10 @@ async def full_search(
     # 5. Compute structural confidence before the LLM call
     confidence = _confidence_score(entries)
 
-    # 6. Format summaries for LLM
-    summaries_text = _format_summaries(entries)
+    # 6. Format summaries for LLM (rollup-first: substitute monthly rollups where available)
+    all_months = list({e["timestamp"][:7] for e in entries})
+    rollup_context = _load_rollup_context(all_months)
+    summaries_text = _format_summaries_with_rollups(entries, rollup_context)
 
     if not summaries_text.strip():
         result = {
@@ -279,6 +329,7 @@ async def full_search(
         "drill_down_hint": drill_down_hint,
         "mode": mode,
         "entity_name": entity_name,
+        "rollup_months_used": len(rollup_context),
         "cached": False,
     }
     _write_cache(cache_key, result)
