@@ -61,11 +61,57 @@ def _start(_args: list[str]) -> None:
     asyncio.run(_run())
 
 
+def _export(args: list[str]) -> None:
+    from datetime import datetime
+
+    from chronos.transfer import export_data
+
+    if args:
+        output = Path(args[0])
+    else:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        output = Path(f"chronos_export_{stamp}.zip")
+
+    result = asyncio.run(export_data(output))
+    print(f"Exported {result['entry_count']} entries and {result['entity_count']} entities")
+    print(f"Archive: {result['output_path']}")
+
+
+def _import(args: list[str]) -> None:
+    from chronos.transfer import import_data
+
+    if not args or args[0].startswith("--"):
+        print("Usage: chronos import <export.zip> [--force] [--no-reembed]", file=sys.stderr)
+        sys.exit(1)
+
+    archive = Path(args[0])
+    force = "--force" in args
+    reembed = "--no-reembed" not in args
+
+    if not archive.exists():
+        print(f"Error: archive not found: {archive}", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        result = asyncio.run(import_data(archive, force=force, reembed=reembed))
+    except FileExistsError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    print(f"Imported {result['entry_count']} entries")
+    if result["reembedded"]:
+        print(f"Re-embedded {result['embedded_count']} entries into vector store")
+    else:
+        print("Skipped vector store rebuild. Run `chronos import <zip> --force` without --no-reembed to rebuild later.")
+
+
 COMMANDS = {
     "ingest": (_ingest, "ingest <file.txt>  — run full pipeline on a text file (or stdin)"),
     "api": (_api, "api                — start the FastAPI HTTP server"),
     "bot": (_bot, "bot                — start the Telegram bot"),
     "start": (_start, "start              — start both the API server and Telegram bot"),
+    "export": (_export, "export [out.zip]   — export all journal data to a ZIP archive"),
+    "import": (_import, "import <export.zip> [--force] [--no-reembed]  — restore from ZIP"),
 }
 
 
