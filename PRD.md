@@ -1,73 +1,55 @@
-## 🏗️ Updated 5-Layer Storage Model
+## 🎯 Phase 6: The Personalization Lens (The Last "Mind" Feature)
+Since the architecture is already in place, Phase 6 is mostly about **Instruction Tuning** and **Prompt Engineering.**
 
-To accommodate the "Wait-and-See" entity logic, we’ve added a **Shadow Index** layer.
+### 6.1 Mode-Based System Prompts
+You need to create a `prompts/modes/` directory with specific system instructions for:
+* **Career:** Focuses on "impact," "blockers," "skills acquired," and "professional network."
+* **Life:** Focuses on "vibe," "relationship quality," "health/habits," and "inner monologue."
+* **Auto (Default):** The current balanced mode.
 
-1.  **The Raw Vault (Markdown):** Source of truth.
-2.  **The Relational Metadata (SQLite):** Timestamps, paths, and **The Entity Candidate Table** (Names + Path Lists).
-3.  **The Semantic Index (LanceDB):** Vector embeddings for fast search.
-4.  **The Entity Graph (JSON Dossiers):** Full AI-analyzed profiles for "Promoted" entities.
-5.  **User Configuration:** Stores the **Focus Mode** and personalization weights.
+### 6.2 The Onboarding "Interview"
+Instead of a settings menu, implement a **One-Time Onboarding Flow** via the Telegram Bot:
+1. When a user starts the bot for the first time, it triggers a `SpecialSession`.
+2. It asks: *"What are we tracking? Career growth, personal life, or a mix?"*
+3. It asks: *"Tell me a bit about your current situation."* (This becomes the "Foundational Context" for all future indexing).
 
 ---
 
-## 👥 Phase 2.5: The "Shadow Index" (Lazy Entity Loading)
-*Goal: Stop the AI from over-analyzing every "Barista" or "Uber Driver" mentioned in a passing chat.*
+## 🏁 Beyond Phase 6: The "Final Polish" Roadmap
 
-### 1. The Candidate Table
-Instead of calling a heavy LLM to create a JSON profile immediately, the system uses a **Regex/Named Entity Recognition (NER)** pass to find names. It logs them in an SQLite table:
+Once Phase 6 is done, the "Brain" is finished. Now we need to focus on the **Body** and the **Safety.**
 
-| Entity Name | Mention Count | Linked Vault Paths (JSON List) | Status |
+### Phase 7: The "Memory Map" (Visualization UI)
+Currently, you have a great API, but a user can't "see" their progress.
+* **The Dashboard:** A simple local **Streamlit** or **Next.js** app that hits your `GET /entries` and `GET /entities` endpoints.
+* **The Relationship Graph:** A visual map of your Entities. Nodes are people/projects; the lines between them show how often they appear together in the same journal entries.
+* **The Timeline:** A visual "Calendar" view showing your sentiment scores over time.
+
+### Phase 8: Proactive Intelligence (The "Push" Factor)
+Right now, the system is **Reactive** (it waits for the user to search). Let's make it **Proactive.**
+* **The Morning Brief:** "Hey! You have a meeting with Sarah today. Last time you spoke (Feb 12), she mentioned she was stressed about the budget. Good luck!"
+* **The Weekly Reflection:** A summary sent every Sunday night synthesizing your week through your chosen **Focus Mode**.
+* **The "Wait, What?" Trigger:** If the system detects a major contradiction (e.g., "I love my job" on Monday and "I want to quit" on Friday), it flags it for your review.
+
+### Phase 9: The "Local-First" Hardening
+To truly live up to the "local-first" promise and avoid high OpenAI bills for heavy users:
+* **Ollama/Local LLM Fallback:** Allow users to toggle `USE_LOCAL_LLM=true` in `.env`.
+* **Private Cloud Sync:** A way to sync the `data/` folder across devices via E2EE (End-to-End Encryption) like Syncthing or iCloud, ensuring you don't lose your life's history if your laptop dies.
+
+---
+
+## 🚦 Summary of Remaining Work
+
+| Phase | Feature | Complexity | Value |
 | :--- | :--- | :--- | :--- |
-| "Sarah" | 12 | `["vault/chat/2026-01-01.md", ...]` | **Promoted** |
-| "Random Guy" | 1 | `["vault/chat/2026-03-27.md"]` | **Candidate** |
-
-### 2. The Promotion Trigger
-You set a threshold (e.g., $N = 3$ mentions). 
-* **Action:** When a name hits the threshold, the **Dossier Agent** is triggered.
-* **Process:** The agent "sweeps" all the paths listed in the candidate table, reads them in one go, and synthesizes the first version of the full JSON dossier.
-* **Benefit:** You save significant API tokens by ignoring "one-off" characters in the user's life.
+| **Phase 6** | Onboarding & Focus Modes | Low | **High** (Personalization) |
+| **Phase 7** | Visualization UI (Dashboard) | Medium | **High** (Engagement) |
+| **Phase 8** | Proactive Notifications | Medium | Medium (Utility) |
+| **Phase 9** | Local LLM Support & E2EE | High | **Critical** (Privacy) |
 
 ---
 
-## 🕰️ Phase 5: Reminisce & Fuzzy Backfill
-*Goal: Allow users to log memories without needing a calendar.*
+## 💡 A Small Technical Recommendation
+Since you already have the `Deep Search Cache`, you might want to add a **"Continuous Summarization"** task to the `scheduler.py`. 
 
-Since users remember in "vibes" rather than "dates," we introduce **Temporal Anchors.**
-
-* **The Input:** User says, *"I want to record a story from about a year ago. It was during the summer when I was training for the marathon."*
-* **The Logic:** * The API accepts a `fuzzy_date` string. 
-    * The Agent looks at the existing index for "Marathon" + "Summer 2025."
-    * It suggests a date: *"I see several entries about the marathon in July 2025. Should I pin this memory to July 15th, 2025?"*
-* **Storage:** We tag these with `is_fuzzy: true` so that in a **Deep Search**, the AI knows this specific entry might be chronologically misplaced.
-
----
-
-## 🎯 Phase 6: The "Lens" (Onboarding & Focus Modes)
-*Goal: Align the AI's "attention" with the user's primary goals.*
-
-During onboarding, the user chooses their **Primary Lens**. This changes the **System Prompt** for the Indexer Agent (Phase 1.2).
-
-### Focus Mode Behaviors
-| Mode | Indexing Priority | Search Behavior |
-| :--- | :--- | :--- |
-| **💼 Career** | Decisions, Feedback, Skills, Network. | Prioritizes professional "Project" entities. |
-| **❤️ Life** | Emotions, Relationships, Personal Growth. | Prioritizes "Person" dossiers and sentiment. |
-| **⚖️ Auto** | Balanced extraction. | Standard weighting. |
-
-> **PM Note:** If a user is in **Career Mode**, the "Promotion Trigger" for entities might be different. A "Manager" or "Client" might get promoted to a Dossier after only 1 mention, while a "Friend" might still require 3.
-
----
-
-## 🚀 Updated Project Roadmap
-
-### Phase 2 (Refined)
-* **2.2 Shallow Search:** Hybrid vector + metadata search.
-* **2.5 Shadow Index:** Implement the SQLite "Candidate" table to manage entity promotion.
-
-### Phase 5 (New)
-* **Fuzzy Ingestion:** Update the `/ingest` API to handle `relative_time` (e.g., "last week," "a year ago").
-* **Temporal Reconciler:** A logic layer that tries to match fuzzy memories to existing metadata anchors.
-
-### Phase 6 (New)
-* **Onboarding Bot:** A "First Interview" flow where the bot asks 3 questions to set the user's **Focus Mode**.
-* **Mode-Specific Prompts:** Build the library of System Instructions for the AI to change its "Lens."
+Instead of generating quarterly reports *only* when the user asks, have the scheduler generate "Month-at-a-glance" summaries in the background. This will make your `POST /deep-search` feel instant because the Worker Agents will be reading pre-digested months instead of raw logs.

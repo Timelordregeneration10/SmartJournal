@@ -31,7 +31,7 @@ uv run chronos bot
 
 ## Architecture
 
-**4-layer storage model:**
+**5-layer storage model:**
 1. **Vault** — raw Markdown, source of truth; split by mode:
    - Journal: `data/vault/journal/YYYY-MM-DD.md`
    - Chat: `data/vault/chat/YYYY-MM-DD.md` (format: `**User:** / **Chronos:**` exchange blocks)
@@ -63,11 +63,17 @@ uv run chronos bot
 - `GET /vault/{date}` — alias for journal vault (backwards compat)
 - `POST /entities/promote` — manually promote a candidate entity to a full dossier (bypasses threshold)
 - `GET /entities/candidates` — list candidate table; filter by `?status=candidate|promoted`
+- `POST /resolve-time` — resolve a fuzzy date hint ("last summer") to a specific date using journal anchors; returns `{suggested_date, reasoning, confidence, anchor_entries}`
+- `POST /ingest` accepts optional `is_fuzzy: bool` (default false); tags the entry so Deep Search knows it may be chronologically approximate
 
 **Shadow Index / Entity Candidates** (`db/schema.py` table `entity_candidates`): extracted entities are logged as candidates (mention_count, vault_paths JSON list, status). When `mention_count` hits `ENTITY_PROMOTION_THRESHOLD` (default 3), the **Dossier Agent** (`indexer/dossier.py`) sweeps all vault paths and synthesizes a full JSON profile. Already-promoted entities skip the candidate check and update their dossier directly. Users can also force-promote via `POST /entities/promote`.
+
+**Temporal Reconciler** (`indexer/temporal.py`): `resolve_fuzzy_date(text, fuzzy_date)` — vector-searches existing entries for temporal anchors, calls GPT to suggest a specific ISO date. Used by `POST /resolve-time`.
 
 **Shared indexer utilities** (`indexer/librarian.py`): `_find_entity_facts(query)` — scans entity dossiers for name matches; imported directly by other indexers (e.g. `deep_search.py`).
 
 **Key config** (`chronos/config.py`): all settings come from `.env` via `pydantic-settings`. Copy `.env.example` to `.env` and fill in `OPENAI_API_KEY` and `TELEGRAM_BOT_TOKEN`.
 
 **Testing gotcha:** `patch.object(settings, ...)` fails on Pydantic BaseSettings (no `__delattr__`). Instead use `patch("chronos.db.queries.settings", MagicMock(db_path=...))` to swap the whole object. Also: lazy imports inside function bodies (`from module import func`) must be patched at the source module (`chronos.indexer.dossier.sweep_and_promote`), not the caller.
+
+**Schema migrations:** To add a column to an existing table, add `ALTER TABLE ... ADD COLUMN ...` DDL and guard it with a `PRAGMA table_info(<table>)` check inside `init_db()` — see `MIGRATE_ENTRY_TYPE` and `MIGRATE_IS_FUZZY` in `db/schema.py` as the pattern to follow.

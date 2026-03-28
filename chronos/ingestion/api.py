@@ -21,6 +21,7 @@ app = FastAPI(title="Chronos Journal API", version="0.1.0")
 class IngestRequest(BaseModel):
     text: str
     timestamp: datetime | None = None
+    is_fuzzy: bool = False
 
 
 class IngestResponse(BaseModel):
@@ -31,7 +32,7 @@ class IngestResponse(BaseModel):
 @app.post("/ingest", response_model=IngestResponse)
 async def ingest(body: IngestRequest) -> IngestResponse:
     ts = body.timestamp or datetime.now(timezone.utc)
-    entry_id = await ingest_journal(body.text, ts)
+    entry_id = await ingest_journal(body.text, ts, is_fuzzy=body.is_fuzzy)
     entry = await get_entry(entry_id)
     if not entry:
         raise HTTPException(status_code=500, detail="Entry not found after ingestion")
@@ -148,6 +149,38 @@ class DeepSearchRequest(BaseModel):
 async def deep_search_endpoint(body: DeepSearchRequest) -> dict[str, Any]:
     from chronos.indexer.deep_search import deep_search
     return await deep_search(body.query, body.date_from, body.date_to)
+
+
+class FullSearchRequest(BaseModel):
+    query: str
+    date_from: str | None = None  # YYYY-MM-DD
+    date_to: str | None = None    # YYYY-MM-DD
+    include_sentiment: bool = True
+
+
+@app.post("/search/full")
+async def full_search_endpoint(body: FullSearchRequest) -> dict[str, Any]:
+    """Full Search — reads entry summaries (no raw vault) to produce a life-chapter narrative."""
+    from chronos.indexer.full_search import full_search
+    return await full_search(body.query, body.date_from, body.date_to)
+
+
+class ResolveTimeRequest(BaseModel):
+    text: str
+    fuzzy_date: str
+
+
+@app.post("/resolve-time")
+async def resolve_time(body: ResolveTimeRequest) -> dict[str, Any]:
+    """Suggest a specific date from a fuzzy date hint by searching the journal for temporal anchors."""
+    from chronos.indexer.temporal import resolve_fuzzy_date
+    result = await resolve_fuzzy_date(body.text, body.fuzzy_date)
+    return {
+        "suggested_date": result.suggested_date,
+        "reasoning": result.reasoning,
+        "confidence": result.confidence,
+        "anchor_entries": result.anchor_entries,
+    }
 
 
 @app.get("/vault/{date}")

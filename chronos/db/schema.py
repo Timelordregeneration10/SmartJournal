@@ -9,13 +9,19 @@ CREATE TABLE IF NOT EXISTS entries (
     entry_type  TEXT NOT NULL DEFAULT 'journal',
     summary     TEXT,
     sentiment   REAL,
-    indexed_at  DATETIME
+    indexed_at  DATETIME,
+    is_fuzzy    INTEGER NOT NULL DEFAULT 0
 );
 """
 
 # Migration: add entry_type to existing databases that lack it
 MIGRATE_ENTRY_TYPE = """
 ALTER TABLE entries ADD COLUMN entry_type TEXT NOT NULL DEFAULT 'journal';
+"""
+
+# Migration: add is_fuzzy to existing databases that lack it
+MIGRATE_IS_FUZZY = """
+ALTER TABLE entries ADD COLUMN is_fuzzy INTEGER NOT NULL DEFAULT 0;
 """
 
 CREATE_ENTITIES = """
@@ -70,5 +76,7 @@ async def init_db() -> None:
         }
         if "entry_type" not in existing_cols:
             await db.execute(MIGRATE_ENTRY_TYPE)
+        if "is_fuzzy" not in existing_cols:
+            await db.execute(MIGRATE_IS_FUZZY)
 
         await db.commit()

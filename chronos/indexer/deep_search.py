@@ -3,20 +3,32 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from collections import Counter
 from datetime import date, timedelta
 from typing import Any
 
 from openai import AsyncOpenAI
 
 from chronos.config import settings
-from chronos.db.queries import get_date_range, list_entries_range
+from chronos.db.queries import get_date_range, get_entity_mention_entries, list_entries_range
 from chronos.indexer.librarian import _find_entity_facts
 from chronos.vault.writer import read_chat_day, read_day
 
 MANAGER_SYSTEM = """You are a research strategist analyzing a personal journal. Given a user
-question and the journal's date range, produce a focused Research Directive: a 2-3 sentence
-instruction that tells a reading agent exactly what evidence to look for (specific names, themes,
-sentiment patterns, keywords). Be precise and concrete."""
+question and the journal's date range, produce a research plan.
+
+Return JSON exactly:
+{
+  "directive": "<2-3 sentence instruction telling a reading agent what evidence to look for>",
+  "mode": "anchor_zoom",
+  "entity_name": "<name of the person, place, or project the question is about>"
+}
+
+Use "anchor_zoom" when the query is about a specific person, place, or project (e.g. "What kind
+of person is Iris?", "Tell me about Sarah", "Everything about my trip to Tokyo").
+Use "quarterly" (with entity_name=null) for broad thematic questions such as
+"How was my year?", "Summary of 2024", "How has my mood been?".
+Be precise and concrete in the directive."""
 
 WORKER_SYSTEM = """You are a research analyst reading a personal journal. Given a Research
 Directive and a chunk of raw journal entries, extract the most relevant evidence. Respond with
@@ -28,9 +40,10 @@ JSON only:
 }"""
 
 SYNTHESIZER_SYSTEM = """You are Chronos, the user's personal journal assistant. Given a user
-question, research fact sheets from multiple time periods, and vault source paths, synthesize
-a narrative answer in "story arc" format: show how things evolved over time. Be concrete —
-cite dates, names, and quotes. If evidence is sparse, say so. 3-6 sentences."""
+question, research fact sheets from multiple time periods, vault source paths, and optionally a
+connection trend summary, synthesize a narrative answer in "story arc" format: show how things
+evolved over time. Be concrete — cite dates, names, and quotes. If the trend shows a tapering
+or low-frequency connection, characterize it. If evidence is sparse, say so. 3-6 sentences."""
 
 MAX_WORKER_CHARS = 80_000
 CACHE_TTL_HOURS = 24
@@ -50,16 +63,13 @@ def _quarters(start: date, end: date) -> list[tuple[date, date]]:
     quarters = []
     current = start
     while current <= end:
-        # Determine quarter end: last day of a 3-month window
         month = current.month
         year = current.year
-        # Quarter end month
         end_month = month + 2
         end_year = year
         if end_month > 12:
             end_month -= 12
             end_year += 1
-        # Last day of end_month
         if end_month == 12:
             q_end = date(end_year + 1, 1, 1) - timedelta(days=1)
         else:
@@ -75,10 +85,11 @@ def _quarter_label(q_start: date) -> str:
     return f"{q_start.year}-Q{q}"
 
 
-def _fetch_quarter_text(q_start: date, q_end: date) -> str:
+def _fetch_window_text(window_start: date, window_end: date) -> str:
+    """Read all vault files (journal + chat) day-by-day for a date window."""
     parts: list[str] = []
-    current = q_start
-    while current <= q_end:
+    current = window_start
+    while current <= window_end:
         day_str = current.isoformat()
         journal = read_day(day_str)
         chat = read_chat_day(day_str)
@@ -130,7 +141,8 @@ def _write_cache(key: str, result: dict) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-async def _generate_directive(query: str, date_from: str, date_to: str) -> str:
+async def _generate_directive(query: str, date_from: str, date_to: str) -> dict:
+    """Call GPT manager to get directive + mode + entity_name. Returns a dict."""
     client = _get_client()
     user_msg = f"User question: {query}\nJournal date range: {date_from} to {date_to}"
     response = await client.chat.completions.create(
@@ -140,14 +152,24 @@ async def _generate_directive(query: str, date_from: str, date_to: str) -> str:
             {"role": "user", "content": user_msg},
         ],
         temperature=0.2,
-        max_tokens=150,
+        max_tokens=200,
+        response_format={"type": "json_object"},
     )
-    return (response.choices[0].message.content or "").strip()
+    raw = (response.choices[0].message.content or "{}").strip()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        data = {}
+    return {
+        "directive": data.get("directive", query),
+        "mode": data.get("mode", "quarterly"),
+        "entity_name": data.get("entity_name") or None,
+    }
 
 
 async def _run_worker(
     directive: str,
-    quarter_label: str,
+    window_label: str,
     content: str,
     entity_facts: list[str],
 ) -> dict:
@@ -157,7 +179,7 @@ async def _run_worker(
         facts_section = "\n\nKnown entity facts:\n" + "\n".join(f"- {f}" for f in entity_facts)
     user_msg = (
         f"Research Directive: {directive}\n\n"
-        f"Quarter: {quarter_label}\n\n"
+        f"Window: {window_label}\n\n"
         f"Journal content:\n{content}"
         f"{facts_section}"
     )
@@ -175,14 +197,14 @@ async def _run_worker(
         raw = (response.choices[0].message.content or "").strip()
         parsed = json.loads(raw)
         return {
-            "quarter": quarter_label,
+            "quarter": window_label,
             "evidence": parsed.get("evidence", []),
             "sentiment": parsed.get("sentiment"),
             "low_signal": parsed.get("low_signal", False),
         }
     except (json.JSONDecodeError, Exception):
         return {
-            "quarter": quarter_label,
+            "quarter": window_label,
             "evidence": [],
             "sentiment": None,
             "low_signal": True,
@@ -193,6 +215,7 @@ async def _synthesize(
     query: str,
     fact_sheets: list[dict],
     vault_sources: list[str],
+    connection_trend: dict | None = None,
 ) -> str:
     client = _get_client()
     sheets_text = ""
@@ -202,10 +225,22 @@ async def _synthesize(
         sentiment = f" (sentiment: {fs['sentiment']:.2f})" if fs.get("sentiment") is not None else ""
         sheets_text += f"\n### {fs['quarter']}{low}{sentiment}\n{evidence_lines or '  (no relevant evidence)'}\n"
     sources_text = "\n".join(vault_sources) if vault_sources else "(none)"
+
+    trend_section = ""
+    if connection_trend:
+        t = connection_trend
+        active_str = "active (mentioned recently)" if t["active"] else "not recently active"
+        trend_section = (
+            f"\n\nConnection trend: {t['total_mentions']} total mentions, "
+            f"trend={t['trend']}, {active_str}\n"
+            f"Frequency by period: {t['buckets']}"
+        )
+
     user_msg = (
         f"User question: {query}\n\n"
         f"Research fact sheets:\n{sheets_text}\n"
         f"Vault sources:\n{sources_text}"
+        f"{trend_section}"
     )
     response = await client.chat.completions.create(
         model=settings.openai_model,
@@ -217,6 +252,84 @@ async def _synthesize(
         max_tokens=350,
     )
     return (response.choices[0].message.content or "").strip()
+
+
+def _mention_trend(entries: list[dict]) -> dict:
+    """Phase 2.9 — compute mention-frequency trend for connection analysis."""
+    dates = [e["timestamp"][:10] for e in entries]
+    half_years = Counter(
+        f"{d[:4]}-H{'1' if int(d[5:7]) <= 6 else '2'}" for d in dates
+    )
+    sorted_buckets = sorted(half_years.items())
+    counts = [v for _, v in sorted_buckets]
+
+    if len(counts) >= 2:
+        recent = counts[-1]
+        avg_older = sum(counts[:-1]) / len(counts[:-1])
+        trend = "tapering" if recent < avg_older * 0.5 else (
+            "rising" if recent > avg_older * 1.5 else "stable"
+        )
+    else:
+        trend = "stable"
+
+    today = date.today()
+    last_mention = max(dates) if dates else ""
+    active = bool(last_mention and (today - date.fromisoformat(last_mention)).days <= 90)
+
+    return {
+        "buckets": dict(sorted_buckets),
+        "trend": trend,
+        "active": active,
+        "total_mentions": len(entries),
+    }
+
+
+async def _anchor_windows(
+    entity_name: str,
+    date_from: str | None,
+    date_to: str | None,
+) -> list[dict]:
+    """Compute Origins, Peak, and Current State windows for an entity.
+
+    Returns list of {label, date_from: date, date_to: date} dicts.
+    Returns empty list if entity has no promoted entries (caller falls back to quarterly).
+    """
+    entries = await get_entity_mention_entries(entity_name, date_from, date_to)
+    if not entries:
+        return []
+
+    dates = sorted({date.fromisoformat(e["timestamp"][:10]) for e in entries})
+    windows: list[dict] = []
+
+    # Origins: first contact ± 14 days
+    first = dates[0]
+    origins_start = first - timedelta(days=14)
+    origins_end = first + timedelta(days=14)
+    windows.append({"label": "Origins", "date_from": origins_start, "date_to": origins_end})
+
+    # Peak intensity: top 3 months by mention count (skip if fully inside Origins window)
+    month_counts: Counter = Counter(d.strftime("%Y-%m") for d in dates)
+    for month_str, _ in month_counts.most_common(3):
+        y, m = int(month_str[:4]), int(month_str[5:])
+        m_start = date(y, m, 1)
+        next_m = m % 12 + 1
+        next_y = y + (1 if m == 12 else 0)
+        m_end = date(next_y, next_m, 1) - timedelta(days=1)
+        # Skip if fully contained within Origins
+        if m_start >= origins_start and m_end <= origins_end:
+            continue
+        windows.append({"label": f"Peak {month_str}", "date_from": m_start, "date_to": m_end})
+
+    # Current State: 30-day window ending at last mention (skip if same as Origins)
+    last = dates[-1]
+    if last > origins_end:
+        windows.append({
+            "label": "Current State",
+            "date_from": last - timedelta(days=30),
+            "date_to": last,
+        })
+
+    return windows
 
 
 async def deep_search(
@@ -247,56 +360,101 @@ async def deep_search(
     start = date.fromisoformat(resolved_from)
     end = date.fromisoformat(resolved_to)
 
-    # 3. Generate research directive
-    directive = await _generate_directive(query, resolved_from, resolved_to)
+    # 3. Generate research directive (now returns dict with mode + entity_name)
+    manager_data = await _generate_directive(query, resolved_from, resolved_to)
+    directive = manager_data["directive"]
+    mode = manager_data.get("mode", "quarterly")
+    entity_name = manager_data.get("entity_name")
 
-    # 4. Split into quarters
-    quarter_tuples = _quarters(start, end)
-
-    # 5. Filter quarters with zero entries
     entity_facts = _find_entity_facts(query)
+
+    # 4. Choose strategy: Anchor & Zoom vs. Quarterly
+    use_anchor_zoom = mode == "anchor_zoom" and bool(entity_name)
+    connection_trend: dict | None = None
+
+    if use_anchor_zoom:
+        all_entries = await get_entity_mention_entries(entity_name, resolved_from, resolved_to)  # type: ignore[arg-type]
+        connection_trend = _mention_trend(all_entries) if all_entries else None
+        windows = await _anchor_windows(entity_name, resolved_from, resolved_to)  # type: ignore[arg-type]
+
+        if windows:
+            tasks = []
+            window_labels: list[str] = []
+            for w in windows:
+                content = _fetch_window_text(w["date_from"], w["date_to"])
+                if not content.strip():
+                    continue
+                window_labels.append(w["label"])
+                tasks.append(_run_worker(directive, w["label"], content, entity_facts))
+
+            if tasks:
+                fact_sheets: list[dict] = await asyncio.gather(*tasks)
+                vault_sources = []
+                sources = []
+                for label, fs in zip(window_labels, fact_sheets):
+                    sources.append({"quarter": label, "vault_paths": []})
+                answer = await _synthesize(query, fact_sheets, vault_sources, connection_trend)
+                result: dict[str, Any] = {
+                    "query": query,
+                    "answer": answer,
+                    "fact_sheets": fact_sheets,
+                    "sources": sources,
+                    "mode": "anchor_zoom",
+                    "entity_name": entity_name,
+                    "connection_trend": connection_trend,
+                    "cached": False,
+                }
+                _write_cache(cache_key, result)
+                return result
+        # Entity not promoted / no entries — fall through to quarterly
+
+    # 5. Quarterly path (original logic, untouched)
+    quarter_tuples = _quarters(start, end)
     tasks = []
-    quarter_meta: list[tuple[str, list[str]]] = []  # (label, vault_paths)
+    quarter_meta: list[tuple[str, list[str]]] = []
 
     for q_start, q_end in quarter_tuples:
         entries = await list_entries_range(q_start.isoformat(), q_end.isoformat())
         if not entries:
             continue
         label = _quarter_label(q_start)
-        content = _fetch_quarter_text(q_start, q_end)
+        content = _fetch_window_text(q_start, q_end)
         vault_paths = list({e["vault_path"] for e in entries})
         quarter_meta.append((label, vault_paths))
         tasks.append(_run_worker(directive, label, content, entity_facts))
 
     if not tasks:
-        result: dict[str, Any] = {
+        result = {
             "query": query,
             "answer": "No relevant entries found in the specified date range.",
             "fact_sheets": [],
             "sources": [],
+            "mode": "quarterly",
+            "entity_name": None,
+            "connection_trend": None,
             "cached": False,
         }
         _write_cache(cache_key, result)
         return result
 
-    # 6. Run workers in parallel
-    fact_sheets: list[dict] = await asyncio.gather(*tasks)
+    fact_sheets = await asyncio.gather(*tasks)
 
-    # 7. Build vault sources list
     vault_sources = []
     sources = []
     for (label, vpaths), fs in zip(quarter_meta, fact_sheets):
         vault_sources.extend(vpaths)
         sources.append({"quarter": label, "vault_paths": vpaths})
 
-    # 8. Synthesize
-    answer = await _synthesize(query, fact_sheets, vault_sources)
+    answer = await _synthesize(query, fact_sheets, vault_sources, connection_trend)
 
     result = {
         "query": query,
         "answer": answer,
         "fact_sheets": fact_sheets,
         "sources": sources,
+        "mode": "quarterly",
+        "entity_name": entity_name,
+        "connection_trend": None,
         "cached": False,
     }
     _write_cache(cache_key, result)

@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 # Journal path — write + immediate indexing
 # ---------------------------------------------------------------------------
 
-async def ingest_journal(raw_text: str, timestamp: datetime | None = None) -> str:
+async def ingest_journal(raw_text: str, timestamp: datetime | None = None, is_fuzzy: bool = False) -> str:
     """Journal pipeline: vault write → SQLite insert → immediate AI index → vector store.
 
     Returns the created entry_id.
@@ -31,7 +31,7 @@ async def ingest_journal(raw_text: str, timestamp: datetime | None = None) -> st
     await init_db()
 
     vault_path = append_journal(raw_text, timestamp)
-    entry_id = await queries.insert_entry(timestamp, vault_path, entry_type="journal")
+    entry_id = await queries.insert_entry(timestamp, vault_path, entry_type="journal", is_fuzzy=is_fuzzy)
     logger.info("Journal entry created: %s", entry_id)
 
     await _run_indexer(entry_id, raw_text, timestamp, vault_path)

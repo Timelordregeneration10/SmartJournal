@@ -15,12 +15,12 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-async def insert_entry(timestamp: datetime, vault_path: str, entry_type: str = "journal") -> str:
+async def insert_entry(timestamp: datetime, vault_path: str, entry_type: str = "journal", is_fuzzy: bool = False) -> str:
     entry_id = str(uuid.uuid4())
     async with aiosqlite.connect(settings.db_path) as db:
         await db.execute(
-            "INSERT INTO entries (id, timestamp, vault_path, entry_type) VALUES (?, ?, ?, ?)",
-            (entry_id, timestamp.isoformat(), vault_path, entry_type),
+            "INSERT INTO entries (id, timestamp, vault_path, entry_type, is_fuzzy) VALUES (?, ?, ?, ?, ?)",
+            (entry_id, timestamp.isoformat(), vault_path, entry_type, int(is_fuzzy)),
         )
         await db.commit()
     return entry_id
@@ -205,8 +205,40 @@ async def get_date_range() -> tuple[str, str] | None:
     return None
 
 
+async def get_entity_mention_entries(
+    name: str,
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return all entries linked to a promoted entity by name, ordered by timestamp ASC.
+
+    JOINs entries ← entry_entities ← entities WHERE LOWER(entities.name) = LOWER(?).
+    """
+    sql = """
+        SELECT DISTINCT e.*
+        FROM entries e
+        JOIN entry_entities ee ON e.id = ee.entry_id
+        JOIN entities en ON ee.entity_id = en.id
+        WHERE LOWER(en.name) = LOWER(?)
+    """
+    params: list[Any] = [name]
+    if date_from:
+        sql += " AND date(e.timestamp) >= ?"
+        params.append(date_from)
+    if date_to:
+        sql += " AND date(e.timestamp) <= ?"
+        params.append(date_to)
+    sql += " ORDER BY e.timestamp ASC"
+
+    async with aiosqlite.connect(settings.db_path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(sql, params) as cur:
+            rows = await cur.fetchall()
+    return [dict(r) for r in rows]
+
+
 async def list_entries(date: str | None = None, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
-    query = "SELECT id, timestamp, vault_path, summary, sentiment, indexed_at FROM entries"
+    query = "SELECT id, timestamp, vault_path, summary, sentiment, indexed_at, is_fuzzy FROM entries"
     params: list[Any] = []
     if date:
         query += " WHERE date(timestamp) = ?"
