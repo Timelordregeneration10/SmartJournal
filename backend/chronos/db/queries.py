@@ -114,6 +114,10 @@ async def upsert_candidate(
 ) -> tuple[int, list[str], str]:
     """Upsert an entity candidate. mention_count only increments once per unique entry_id.
 
+    Case-insensitive: if a candidate already exists with the same name (different casing)
+    and category, the stored canonical name is used instead of the incoming variant.
+    First-seen casing wins.
+
     entry_timestamp (ISO string) is used for first_seen/last_seen so they reflect
     the journal date, not the DB clock. Falls back to now() when not provided.
 
@@ -123,6 +127,16 @@ async def upsert_candidate(
     ts = entry_timestamp or now
     async with aiosqlite.connect(settings.db_path) as db:
         db.row_factory = aiosqlite.Row
+
+        # Resolve to canonical casing — first-seen wins
+        async with db.execute(
+            "SELECT name FROM entity_candidates WHERE LOWER(name)=LOWER(?) AND category=?",
+            (name, category),
+        ) as cur:
+            existing = await cur.fetchone()
+        if existing:
+            name = existing["name"]
+
         await db.execute(
             "INSERT OR IGNORE INTO entity_candidates "
             "(name, category, mention_count, vault_paths, source_entry_ids, status, first_seen, last_seen) "
@@ -654,6 +668,16 @@ async def get_bot_chat_ids() -> list[int]:
         async with db.execute("SELECT chat_id FROM bot_sessions") as cur:
             rows = await cur.fetchall()
     return [row["chat_id"] for row in rows]
+
+
+async def set_entry_fuzzy(entry_id: str, is_fuzzy: bool) -> None:
+    """Update the is_fuzzy flag on an entry without re-indexing."""
+    async with aiosqlite.connect(settings.db_path) as db:
+        await db.execute(
+            "UPDATE entries SET is_fuzzy=? WHERE id=?",
+            (int(is_fuzzy), entry_id),
+        )
+        await db.commit()
 
 
 async def clear_entry_entities(entry_id: str) -> None:

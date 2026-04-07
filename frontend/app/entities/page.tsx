@@ -30,11 +30,18 @@ export default function EntitiesPage() {
   // For the hidden tab we only want the hidden rows; the endpoint returns all when include_hidden=true
   const visibleData = isHiddenTab ? (data ?? []).filter((e) => e.hidden === 1) : data;
 
-  // All non-hidden entities for the merge target dropdown
-  const { data: allEntities } = useSWR<EntityCandidate[]>(
-    "/api/entities/candidates?include_hidden=false",
+  // All non-hidden entities (both candidates and promoted) for the merge target dropdown.
+  // Use include_hidden=true to bypass the status=promoted default, then filter client-side.
+  const { data: allEntitiesRaw, mutate: mutateAllEntities } = useSWR<EntityCandidate[]>(
+    "/api/entities/candidates?include_hidden=true",
     fetcher,
   );
+  const allEntities = (allEntitiesRaw ?? []).filter((e) => e.hidden === 0);
+
+  function handleMutate() {
+    mutate();
+    mutateAllEntities();
+  }
 
   const TABS: { key: Tab; label: string }[] = [
     { key: "promoted", label: "Promoted" },
@@ -116,7 +123,7 @@ export default function EntitiesPage() {
                     showMentions={tab === "candidate"}
                     isHiddenTab={isHiddenTab}
                     allEntities={allEntities ?? []}
-                    onMutate={() => mutate()}
+                    onMutate={handleMutate}
                   />
                 ))}
               </tbody>
@@ -143,7 +150,7 @@ function EntityRow({
 }) {
   const [promoting, setPromoting] = useState(false);
   const [hidingPending, setHidingPending] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; error: boolean } | null>(null);
 
   // Category edit state
   const [editingCategory, setEditingCategory] = useState(false);
@@ -157,8 +164,8 @@ function EntityRow({
 
   const mergeOptions = allEntities.filter((e) => e.category === entity.category && e.name !== entity.name);
 
-  function showToast(msg: string) {
-    setToast(msg);
+  function showToast(msg: string, error = false) {
+    setToast({ msg, error });
     setTimeout(() => setToast(null), 3000);
   }
 
@@ -171,7 +178,7 @@ function EntityRow({
       setEditingCategory(false);
       onMutate();
     } catch {
-      showToast("Failed");
+      showToast("Failed", true);
     } finally {
       setSavingCategory(false);
     }
@@ -184,7 +191,7 @@ function EntityRow({
       showToast(result.status === "already_promoted" ? "Already promoted" : "Promoted!");
       onMutate();
     } catch {
-      showToast("Failed");
+      showToast("Failed", true);
     } finally {
       setPromoting(false);
     }
@@ -201,7 +208,7 @@ function EntityRow({
       setMerging(false);
       onMutate();
     } catch {
-      showToast("Merge failed");
+      showToast("Merge failed", true);
     } finally {
       setMergePending(false);
     }
@@ -214,7 +221,7 @@ function EntityRow({
       showToast("Hidden");
       onMutate();
     } catch {
-      showToast("Failed");
+      showToast("Failed", true);
     } finally {
       setHidingPending(false);
     }
@@ -227,7 +234,7 @@ function EntityRow({
       showToast("Visible again");
       onMutate();
     } catch {
-      showToast("Failed");
+      showToast("Failed", true);
     } finally {
       setHidingPending(false);
     }
@@ -286,7 +293,9 @@ function EntityRow({
       <td className="px-4 py-3 text-xs text-zinc-400">{formatDate(entity.last_seen)}</td>
       <td className="px-4 py-3">
         {toast ? (
-          <span className="text-xs text-emerald-600 dark:text-emerald-400">{toast}</span>
+          <span className={`text-xs ${toast.error ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+            {toast.msg}
+          </span>
         ) : isHiddenTab ? (
           /* Hidden tab — only action is "Show" */
           <div className="flex justify-end">

@@ -60,9 +60,11 @@ async def index_session(raw_text: str, timestamp: datetime, owner_name: str = ""
     system = INDEXER_SYSTEM
     if owner_name:
         system += (
-            f"\n- The journal author's name is {owner_name}. When first-person references "
-            f"(I, me, my, myself, 我, 我的) appear and concrete facts about the author are stated, "
-            f"include {owner_name} as a Person entity with those facts written in the input language. "
+            f"\n- The journal author's name is {owner_name}. "
+            f"Use '{owner_name}' (not 'the author') when referring to the author in summary and events. "
+            f"When first-person references (I, me, my, myself, 我, 我的) appear and concrete facts "
+            f"about the author are stated, include {owner_name} as a Person entity with those facts "
+            f"written in the input language. "
             f"In triplets, always use '{owner_name}' verbatim as the subject name for first-person actions."
         )
 

@@ -21,6 +21,7 @@ from chronos.db.queries import (
     remove_entry_from_candidates,
     resolve_clarification,
     set_candidate_hidden,
+    set_entry_fuzzy,
     update_candidate_category,
     upsert_entity,
 )
@@ -204,6 +205,20 @@ async def update_entry_endpoint(entry_id: str, body: UpdateEntryRequest) -> dict
     return updated
 
 
+class SetFuzzyRequest(BaseModel):
+    is_fuzzy: bool
+
+
+@app.patch("/entries/{entry_id}/fuzzy")
+async def set_entry_fuzzy_endpoint(entry_id: str, body: SetFuzzyRequest) -> dict[str, Any]:
+    """Toggle the fuzzy-date flag on an entry without re-indexing."""
+    row = await get_entry(entry_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Entry not found")
+    await set_entry_fuzzy(entry_id, body.is_fuzzy)
+    return {**row, "is_fuzzy": int(body.is_fuzzy)}
+
+
 @app.get("/vault/journal/{date}")
 async def vault_journal_day(date: str) -> dict[str, str]:
     content = read_day(date)
@@ -268,7 +283,7 @@ class MergeEntitiesRequest(BaseModel):
 @app.post("/entities/merge")
 async def merge_entities(body: MergeEntitiesRequest) -> dict[str, Any]:
     """Absorb source entity into target: merge vault_paths, re-point entry_entities, delete source."""
-    if body.source_name.lower() == body.target_name.lower() and body.source_category == body.target_category:
+    if body.source_name == body.target_name and body.source_category == body.target_category:
         raise HTTPException(status_code=400, detail="Source and target must be different entities")
     if not await get_candidate(body.source_name, body.source_category):
         raise HTTPException(status_code=404, detail=f"Source entity '{body.source_name}' not found")
@@ -285,11 +300,14 @@ async def merge_entities(body: MergeEntitiesRequest) -> dict[str, Any]:
 
 @app.get("/entities/candidates")
 async def list_entity_candidates(
-    status: str | None = Query("promoted", description="Filter by status: 'candidate' or 'promoted'. Defaults to 'promoted'."),
-    include_hidden: bool = Query(False, description="Include hidden entities."),
+    status: str | None = Query(None, description="Filter by status: 'candidate' or 'promoted'. Defaults to 'promoted' unless include_hidden is true."),
+    include_hidden: bool = Query(False, description="Include hidden entities. When true, status filter is dropped unless explicitly provided."),
 ) -> list[dict[str, Any]]:
     """List entity candidates, ordered by mention count descending. Defaults to promoted, non-hidden."""
-    return await list_candidates(status=status, include_hidden=include_hidden)
+    # When fetching hidden entities without an explicit status, return all statuses.
+    # Otherwise default to promoted so the normal view stays clean.
+    effective_status = status if status is not None else (None if include_hidden else "promoted")
+    return await list_candidates(status=effective_status, include_hidden=include_hidden)
 
 
 class HideEntityRequest(BaseModel):

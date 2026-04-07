@@ -34,8 +34,14 @@ Return valid JSON only — no markdown fences, no extra text:
 Rules:
 - Split at natural temporal boundaries ("In May 2023", "Later that year", "the next month", etc.)
 - For explicit dates/months, use the 1st of the month if no day is given
-- For relative references ("later", "afterwards", "the following week"), infer from surrounding explicit dates
-- Preserve ALL text — every sentence must appear in exactly one segment
+- TEMPORAL CHAINING — this is critical: when a relative expression appears ("4 months later",
+  "the following week", "two years after that", "a month later"), you MUST arithmetically
+  compute the actual calendar date by adding the offset to the most recent explicit anchor.
+  Example: anchor = May 2023, "4 months later" → September 2023 (2023-09-01).
+  Never leave a relative reference unresolved — always produce a concrete YYYY-MM-DD.
+- Chain multiple hops: if segment 2 is "3 months later" after segment 1 (which was itself
+  inferred from a relative reference), carry the computed date forward as the new anchor.
+- Preserve ALL text between the delimiter lines — every sentence from the journal entry must appear in exactly one segment. The context above the delimiter (today's date, journal range, anchors) is metadata only — never include it in any segment's text
 - Sort segments chronologically by approximate_date
 - If the whole entry refers to one time period, return a single segment
 - Match the language of the input in all text fields
@@ -87,7 +93,9 @@ async def fracture_journal(text: str) -> list[FracturedSegment]:
         f"Today is {today}.\n"
         f"{range_line}\n\n"
         f"{anchors_block}\n\n"
-        f"{text}"
+        f"--- JOURNAL ENTRY TO FRACTURE (split only the text below this line) ---\n"
+        f"{text}\n"
+        f"--- END OF JOURNAL ENTRY ---"
     )
 
     response = await client.chat.completions.create(

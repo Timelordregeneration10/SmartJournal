@@ -42,6 +42,10 @@ Language rules:
 - Write summary, events, tasks, and facts in the same language as the journal input. If the input is in Chinese, output those fields in Chinese. If English, use English. Match the dominant language of the entry.
 - Entity names (the "name" field and triplet subject/object values) must be copied verbatim from the source text — never translate, transliterate, or normalise them. If the user wrote "阿明", use "阿明", not "Ah Ming". If they wrote "Monica", use "Monica", not "莫妮卡".
 - When the user mixes languages, apply the language rule per-field: narrative fields follow the dominant language, entity names follow however the user spelled them in the text.
+
+Pronoun rules:
+- In summary and events, always refer to the journal author in the third person as "the author" — never use "I", "me", "my", or any first-person pronoun. Never use "they" or "the user" either.
+- If the author's name is provided in the system prompt, use that name instead of "the author" throughout summary and events.
 """
 
 INDEXER_USER_TEMPLATE = """\

@@ -43,7 +43,7 @@ export function EntryComposer({ onSaved }: Props) {
   const [saved, setSaved] = useState(false);
 
   // Fracture-preview state
-  const [segments, setSegments] = useState<(FractureSegment & { localTime: string })[] | null>(null);
+  const [segments, setSegments] = useState<(FractureSegment & { localTime: string; isFuzzy: boolean })[] | null>(null);
   const [savingAll, setSavingAll] = useState(false);
 
   // ── Normal submit ─────────────────────────────────────────────────────
@@ -80,6 +80,7 @@ export function EntryComposer({ onSaved }: Props) {
         result.segments.map((s) => ({
           ...s,
           localTime: dateToLocal(s.approximate_date),
+          isFuzzy: true,
         })),
       );
     } catch (err) {
@@ -91,6 +92,10 @@ export function EntryComposer({ onSaved }: Props) {
 
   function updateSegmentTime(idx: number, localTime: string) {
     setSegments((prev) => (prev ? prev.map((s, i) => (i === idx ? { ...s, localTime } : s)) : prev));
+  }
+
+  function updateSegmentFuzzy(idx: number, isFuzzy: boolean) {
+    setSegments((prev) => (prev ? prev.map((s, i) => (i === idx ? { ...s, isFuzzy } : s)) : prev));
   }
 
   function removeSegment(idx: number) {
@@ -105,7 +110,7 @@ export function EntryComposer({ onSaved }: Props) {
     try {
       for (const seg of segments) {
         const timestamp = new Date(seg.localTime).toISOString();
-        await api.ingest(seg.text, timestamp, true /* is_fuzzy */);
+        await api.ingest(seg.text, timestamp, seg.isFuzzy);
       }
       setText("");
       setEntryTime(localNow());
@@ -171,6 +176,15 @@ export function EntryComposer({ onSaved }: Props) {
                   className="flex-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-800 focus:border-indigo-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                 />
               </div>
+              <label className="flex items-center gap-1.5 cursor-pointer mt-1">
+                <input
+                  type="checkbox"
+                  checked={seg.isFuzzy}
+                  onChange={(e) => updateSegmentFuzzy(i, e.target.checked)}
+                  className="h-3 w-3 rounded border-zinc-300 accent-amber-500"
+                />
+                <span className="text-xs text-zinc-500">Fuzzy date</span>
+              </label>
             </div>
           ))}
         </div>

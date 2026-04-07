@@ -32,6 +32,17 @@ export function EntryCard({ entry, onDeleted, onUpdated }: Props) {
   const [editContent, setEditContent] = useState("");
   const [saving, setSaving] = useState(false);
   const [reindexing, setReindexing] = useState(false);
+  const [togglingFuzzy, setTogglingFuzzy] = useState(false);
+
+  async function handleRemoveFuzzy() {
+    setTogglingFuzzy(true);
+    try {
+      const updated = await api.setEntryFuzzy(entry.id, false);
+      onUpdated?.(updated);
+    } finally {
+      setTogglingFuzzy(false);
+    }
+  }
 
   async function toggle() {
     if (!expanded && !detail) {
@@ -106,7 +117,15 @@ export function EntryCard({ entry, onDeleted, onUpdated }: Props) {
             <span className="text-xs text-zinc-400 tabular-nums">{formatTs(entry.timestamp)}</span>
             <SentimentBadge value={entry.sentiment} />
             {entry.is_fuzzy === 1 && (
-              <span className="text-xs text-amber-600 dark:text-amber-400">fuzzy</span>
+              <button
+                type="button"
+                onClick={handleRemoveFuzzy}
+                disabled={togglingFuzzy}
+                title="Fuzzy date — click to remove"
+                className="text-xs text-amber-600 dark:text-amber-400 hover:text-amber-800 dark:hover:text-amber-300 disabled:opacity-50 transition-colors"
+              >
+                {togglingFuzzy ? "…" : "fuzzy ✕"}
+              </button>
             )}
             {!entry.indexed_at && <span className="text-xs text-zinc-400 italic">not indexed</span>}
           </div>
