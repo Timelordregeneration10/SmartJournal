@@ -207,7 +207,11 @@ marimo/_lsp/
 __marimo__/
 
 .DS_Store
+
 # Frontend (Next.js)
 frontend/.next/
 frontend/node_modules/
 frontend/.turbo/
+
+# Chronos — personal data (never commit)
+backend/data/
