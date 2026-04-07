@@ -45,11 +45,11 @@ cd backend
 # Install dependencies
 uv sync
 
-# Configure — copy and fill in your keys
+# Configure — create backend/.env and fill in your keys
 cp .env.example .env
 ```
 
-Minimum `.env`:
+The `.env` file lives in `backend/` (next to `pyproject.toml`). Minimum contents:
 ```
 OPENAI_API_KEY=sk-...
 TELEGRAM_BOT_TOKEN=...   # only needed if using the bot
@@ -85,7 +85,7 @@ All backend settings come from `.env` (or environment variables):
 |---|---|---|
 | `OPENAI_API_KEY` | — | **Required.** Your OpenAI API key |
 | `TELEGRAM_BOT_TOKEN` | — | Required for Telegram bot |
-| `OPENAI_MODEL` | `gpt-4o-mini` | Model used for indexing, search, and reasoning |
+| `OPENAI_MODEL` | `gpt-5.4-mini` | Model used for indexing, search, and reasoning |
 | `OPENAI_EMBED_MODEL` | `text-embedding-3-small` | Model used for vector embeddings |
 | `BOT_MODE` | `conversational` | `conversational` (bot replies) or `treehole` (bot only listens) |
 | `DATA_DIR` | `./data` | Root directory for all stored data |
