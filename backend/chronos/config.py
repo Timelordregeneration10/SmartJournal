@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     # "treehole"       — bot only listens and saves, no replies
     bot_mode: str = "conversational"
 
+    # Journal owner's name — used to track first-person references in the graph.
+    # Set via OWNER_NAME in .env as an alternative to the Telegram onboarding flow.
+    owner_name: str = ""
+
     api_host: str = "0.0.0.0"
     api_port: int = 8000
 

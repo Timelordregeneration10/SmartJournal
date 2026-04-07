@@ -78,6 +78,7 @@ async def index_pending_chat() -> int:
         return 0
 
     sessions = _group_into_sessions(pending, gap_minutes=60)
+    owner_name = await _get_owner_name()
     indexed = 0
     for session_entries in sessions:
         raw_text = _read_session_text(session_entries)
@@ -85,7 +86,7 @@ async def index_pending_chat() -> int:
             continue
         ts = datetime.fromisoformat(session_entries[0]["timestamp"])
         try:
-            result = await index_session(raw_text, ts)
+            result = await index_session(raw_text, ts, owner_name=owner_name)
         except Exception:
             logger.exception("Indexer failed for chat session starting at %s", ts)
             continue
@@ -240,10 +241,17 @@ async def _run_graph_upsert(result, entry_id: str, timestamp: datetime, vault_pa
         logger.exception("Graph upsert failed for entry %s", entry_id)
 
 
+async def _get_owner_name() -> str:
+    """Return the configured owner name from DB, env, or empty string."""
+    name = await queries.get_setting("owner_name")
+    return name or settings.owner_name
+
+
 async def _run_indexer(entry_id: str, raw_text: str, timestamp: datetime, vault_path: str) -> None:
     """Shared indexing logic: AI extract → SQLite update → entity candidate routing → vector."""
+    owner_name = await _get_owner_name()
     try:
-        result = await index_session(raw_text, timestamp)
+        result = await index_session(raw_text, timestamp, owner_name=owner_name)
     except Exception:
         logger.exception("Indexer failed for entry %s", entry_id)
         return

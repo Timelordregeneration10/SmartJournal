@@ -475,6 +475,26 @@ async def get_bot_chat_ids() -> list[int]:
     return [row["chat_id"] for row in rows]
 
 
+async def get_setting(key: str) -> str | None:
+    """Return a value from app_settings, or None if not set."""
+    async with aiosqlite.connect(settings.db_path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT value FROM app_settings WHERE key=?", (key,)) as cur:
+            row = await cur.fetchone()
+    return row["value"] if row else None
+
+
+async def set_setting(key: str, value: str) -> None:
+    """Insert or update a key in app_settings."""
+    async with aiosqlite.connect(settings.db_path) as db:
+        await db.execute(
+            "INSERT INTO app_settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, value),
+        )
+        await db.commit()
+
+
 async def list_entries(date: str | None = None, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
     query = "SELECT id, timestamp, vault_path, summary, sentiment, indexed_at, is_fuzzy FROM entries"
     params: list[Any] = []

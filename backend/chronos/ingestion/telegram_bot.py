@@ -18,6 +18,9 @@ from chronos.ingestion.session import session_manager
 
 logger = logging.getLogger(__name__)
 
+# chat_ids currently waiting to provide their name during first-run onboarding
+_awaiting_name: set[int] = set()
+
 
 def _is_conversational() -> bool:
     return settings.bot_mode == "conversational"
@@ -48,6 +51,31 @@ async def _handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     now = datetime.now(timezone.utc)
 
     await queries.upsert_bot_session(chat_id)
+
+    # --- First-run onboarding: capture name response ---
+    if chat_id in _awaiting_name:
+        name = text.strip()
+        if name:
+            await queries.set_setting("owner_name", name)
+            _awaiting_name.discard(chat_id)
+            await update.message.reply_text(
+                f"Got it, {name}! I'll use your name to track you in the journal graph. "
+                "Now, what's on your mind?"
+            )
+        else:
+            await update.message.reply_text("I didn't catch that — what's your name?")
+        return
+
+    # --- First-run onboarding: prompt if no owner name configured ---
+    if not settings.owner_name and not await queries.get_setting("owner_name"):
+        _awaiting_name.add(chat_id)
+        await update.message.reply_text(
+            "Hey! Quick one-time setup — what's your name? "
+            "I'll use it to track you as the author in the journal graph."
+        )
+        return
+
+    # --- Normal flow ---
     await session_manager.add_message(chat_id, text)
     await _respond_and_save(update, chat_id, text, now)
 

@@ -18,7 +18,7 @@ function formatTs(ts: string) {
 
 interface Props {
   entry: Entry;
-  onDeleted?: () => void;
+  onDeleted?: (id: string) => void;
 }
 
 export function EntryCard({ entry, onDeleted }: Props) {
@@ -45,7 +45,7 @@ export function EntryCard({ entry, onDeleted }: Props) {
     setDeleting(true);
     try {
       await api.deleteEntry(entry.id);
-      onDeleted?.();
+      onDeleted?.(entry.id);
     } catch {
       setDeleting(false);
       setConfirmDelete(false);

@@ -18,6 +18,10 @@ export default function JournalPage() {
     mutate();
   }, [mutate]);
 
+  const handleDeleted = useCallback((id: string) => {
+    mutate((prev) => prev?.filter((e) => e.id !== id), { revalidate: false });
+  }, [mutate]);
+
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
@@ -86,7 +90,7 @@ export default function JournalPage() {
           {entries && entries.length > 0 && (
             <div className="space-y-3">
               {entries.map((entry) => (
-                <EntryCard key={entry.id} entry={entry} onDeleted={mutate} />
+                <EntryCard key={entry.id} entry={entry} onDeleted={handleDeleted} />
               ))}
             </div>
           )}

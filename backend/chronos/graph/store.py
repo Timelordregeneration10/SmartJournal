@@ -236,3 +236,22 @@ async def upsert_triplets(
     await loop.run_in_executor(
         None, _upsert_triplets_sync, triplets, entry_id, entry_date, vault_path
     )
+
+
+def _delete_entry_sync(entry_id: str) -> None:
+    """Delete an Entry node and all its bridge relationships (DETACH DELETE)."""
+    conn = _get_conn()
+    with _lock:
+        try:
+            conn.execute(
+                "MATCH (e:Entry {id: $eid}) DETACH DELETE e",
+                parameters={"eid": entry_id},
+            )
+        except Exception:
+            logger.debug("Graph entry delete skipped for %s (may not exist)", entry_id)
+
+
+async def delete_entry(entry_id: str) -> None:
+    """Remove an Entry node and its bridge edges from the graph (async wrapper)."""
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, _delete_entry_sync, entry_id)

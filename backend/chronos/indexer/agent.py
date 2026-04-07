@@ -50,17 +50,26 @@ def _get_client() -> AsyncOpenAI:
     return _client
 
 
-async def index_session(raw_text: str, timestamp: datetime) -> IndexResult:
+async def index_session(raw_text: str, timestamp: datetime, owner_name: str = "") -> IndexResult:
     client = _get_client()
     user_msg = INDEXER_USER_TEMPLATE.format(
         timestamp=timestamp.isoformat(),
         raw_text=raw_text,
     )
 
+    system = INDEXER_SYSTEM
+    if owner_name:
+        system += (
+            f"\n- The journal author's name is {owner_name}. When first-person references "
+            f"(I, me, my, myself) appear and concrete facts about the author are stated, "
+            f"include {owner_name} as a Person entity with those facts. In triplets, use "
+            f"'{owner_name}' as the subject name for first-person actions."
+        )
+
     response = await client.chat.completions.create(
         model=settings.openai_model,
         messages=[
-            {"role": "system", "content": INDEXER_SYSTEM},
+            {"role": "system", "content": system},
             {"role": "user", "content": user_msg},
         ],
         response_format={"type": "json_object"},

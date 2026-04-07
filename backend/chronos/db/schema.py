@@ -81,6 +81,13 @@ CREATE TABLE IF NOT EXISTS bot_sessions (
 );
 """
 
+CREATE_APP_SETTINGS = """
+CREATE TABLE IF NOT EXISTS app_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
 
 async def init_db() -> None:
     settings.ensure_dirs()
@@ -92,6 +99,7 @@ async def init_db() -> None:
         await db.execute(CREATE_ENTITY_CANDIDATES)
         await db.execute(CREATE_PENDING_CLARIFICATIONS)
         await db.execute(CREATE_BOT_SESSIONS)
+        await db.execute(CREATE_APP_SETTINGS)
 
         # Add entry_type column to existing databases (safe to run multiple times)
         existing_cols = {

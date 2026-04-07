@@ -3,9 +3,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from openai import AsyncOpenAI
-
 from chronos.config import settings
+from openai import AsyncOpenAI
 
 LIBRARIAN_SYSTEM = """\
 You are Chronos, the user's personal journal assistant. \
@@ -56,7 +55,7 @@ async def synthesize_answer(query: str, entries: list[dict[str, Any]], entity_fa
             {"role": "user", "content": user_msg},
         ],
         temperature=0.3,
-        max_tokens=200,
+        max_completion_tokens=200,
     )
     return (response.choices[0].message.content or "").strip()
 

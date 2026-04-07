@@ -1,28 +1,24 @@
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
-from pydantic import BaseModel
-
-import json
-
 from chronos.db.queries import (
     delete_entry,
+    dismiss_clarification,
     get_candidate,
-    merge_entity_candidates,
     get_clarification,
     get_entries_by_ids,
     get_entry,
+    get_pending_clarifications,
     list_candidates,
     list_entries,
     mark_candidate_promoted,
-    upsert_entity,
-    get_pending_clarifications,
+    merge_entity_candidates,
     resolve_clarification,
-    dismiss_clarification,
+    upsert_entity,
 )
 from chronos.db.schema import init_db
 from chronos.indexer.librarian import answer as librarian_answer
@@ -30,6 +26,8 @@ from chronos.indexer.vision import bytes_to_data_uri, describe_image
 from chronos.ingestion.pipeline import ingest_journal
 from chronos.vault.writer import read_chat_day, read_day, read_entry_raw
 from chronos.vector.store import search as vector_search
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from pydantic import BaseModel
 
 
 @asynccontextmanager
@@ -105,10 +103,12 @@ async def delete_entry_endpoint(entry_id: str) -> None:
     """Delete a journal entry and clean up all associated data.
 
     Removes from: SQLite (entries, entry_entities, pending_clarifications,
-    entity_candidates vault refs), LanceDB vector store, and vault file.
-    The Kuzu graph Entry node is left as an orphan (no outgoing bridge edges).
+    entity_candidates vault refs), LanceDB vector store, vault file, and
+    the Kuzu graph Entry node (DETACH DELETE including all bridge edges).
     """
     from datetime import datetime as _dt
+
+    from chronos.graph.store import delete_entry as graph_delete_entry
     from chronos.vault.writer import remove_entry_from_vault
     from chronos.vector.store import delete as vector_delete
 
@@ -125,7 +125,10 @@ async def delete_entry_endpoint(entry_id: str) -> None:
     # 2. LanceDB vector store
     vector_delete(entry_id)
 
-    # 3. SQLite — entries, entry_entities, pending_clarifications, entity_candidates
+    # 3. Kuzu graph — delete Entry node and all bridge relationships
+    await graph_delete_entry(entry_id)
+
+    # 4. SQLite — entries, entry_entities, pending_clarifications, entity_candidates
     await delete_entry(entry_id, vault_path)
 
 
@@ -361,9 +364,9 @@ class GraphReasonRequest(BaseModel):
 @app.post("/graph/reason")
 async def graph_reason(body: GraphReasonRequest) -> dict[str, Any]:
     """Graph-augmented reasoning: extract entities from query, traverse graph, synthesize."""
-    from openai import AsyncOpenAI
     from chronos.config import settings as cfg
     from chronos.graph.queries import social_map
+    from openai import AsyncOpenAI
 
     client = AsyncOpenAI(api_key=cfg.openai_api_key)
 
