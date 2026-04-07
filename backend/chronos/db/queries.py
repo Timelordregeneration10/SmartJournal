@@ -274,13 +274,28 @@ async def get_candidate(name: str, category: str) -> dict | None:
     return dict(row) if row else None
 
 
-async def list_candidates(status: str | None = None) -> list[dict[str, Any]]:
-    """Return all candidate rows, optionally filtered by status."""
-    query = "SELECT * FROM entity_candidates"
+async def set_candidate_hidden(name: str, category: str, hidden: bool) -> None:
+    """Show or hide an entity candidate."""
+    async with aiosqlite.connect(settings.db_path) as db:
+        await db.execute(
+            "UPDATE entity_candidates SET hidden=? WHERE name=? AND category=?",
+            (int(hidden), name, category),
+        )
+        await db.commit()
+
+
+async def list_candidates(status: str | None = None, include_hidden: bool = False) -> list[dict[str, Any]]:
+    """Return candidate rows, optionally filtered by status. Hidden rows excluded by default."""
+    conditions: list[str] = []
     params: list[Any] = []
     if status:
-        query += " WHERE status=?"
+        conditions.append("status=?")
         params.append(status)
+    if not include_hidden:
+        conditions.append("hidden=0")
+    query = "SELECT * FROM entity_candidates"
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
     query += " ORDER BY mention_count DESC"
     async with aiosqlite.connect(settings.db_path) as db:
         db.row_factory = aiosqlite.Row
@@ -438,6 +453,16 @@ async def merge_entity_candidates(
             (source_name, source_category),
         )
 
+        # Permanently record the alias so future ingestion auto-routes to target
+        await db.execute(
+            "INSERT INTO entity_aliases "
+            "(alias_name, alias_category, canonical_name, canonical_category, created_at) "
+            "VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(alias_name, alias_category) DO UPDATE SET "
+            "canonical_name=excluded.canonical_name, canonical_category=excluded.canonical_category",
+            (source_name, source_category, target_name, target_category, now),
+        )
+
         await db.commit()
     return entries_moved
 
@@ -445,31 +470,79 @@ async def merge_entity_candidates(
 async def delete_entry(entry_id: str, vault_path: str) -> None:
     """Hard-delete an entry and all dependent rows. Does NOT touch LanceDB or Kuzu graph."""
     async with aiosqlite.connect(settings.db_path) as db:
-        # Remove entity_candidate vault_path references; delete candidates with empty arrays.
+        db.row_factory = aiosqlite.Row
+        # Use source_entry_ids (per-entry) rather than vault_path (per-day shared file)
+        # to avoid wiping entity candidates shared by other entries in the same daily file.
         async with db.execute(
-            "SELECT name, category, vault_paths FROM entity_candidates WHERE vault_paths LIKE ?",
-            (f"%{vault_path}%",),
+            "SELECT name, category, mention_count, source_entry_ids, vault_paths "
+            "FROM entity_candidates WHERE source_entry_ids LIKE ?",
+            (f"%{entry_id}%",),
         ) as cur:
             candidate_rows = await cur.fetchall()
+
         for row in candidate_rows:
-            paths: list[str] = json.loads(row[2])
-            new_paths = [p for p in paths if p != vault_path]
-            if new_paths:
+            source_ids: list[str] = json.loads(row["source_entry_ids"] or "[]")
+            if entry_id not in source_ids:
+                continue
+            source_ids.remove(entry_id)
+            new_count = max(0, row["mention_count"] - 1)
+
+            if new_count == 0:
+                # No remaining entries reference this candidate — safe to delete
                 await db.execute(
-                    "UPDATE entity_candidates SET vault_paths=? WHERE name=? AND category=?",
-                    (json.dumps(new_paths), row[0], row[1]),
+                    "DELETE FROM entity_candidates WHERE name=? AND category=? AND status='candidate'",
+                    (row["name"], row["category"]),
                 )
             else:
+                # Remove vault_path only if no remaining sources could be in that file
+                current_paths: list[str] = json.loads(row["vault_paths"])
+                # Conservative: keep vault_path unless there are no source entries left at all
+                new_paths = [p for p in current_paths if p != vault_path] if not source_ids else current_paths
                 await db.execute(
-                    "DELETE FROM entity_candidates WHERE name=? AND category=?",
-                    (row[0], row[1]),
+                    "UPDATE entity_candidates SET mention_count=?, source_entry_ids=?, vault_paths=? "
+                    "WHERE name=? AND category=?",
+                    (new_count, json.dumps(source_ids), json.dumps(new_paths),
+                     row["name"], row["category"]),
                 )
+
         await db.execute("DELETE FROM entry_entities WHERE entry_id=?", (entry_id,))
         await db.execute(
             "DELETE FROM pending_clarifications WHERE source_entry_id=?", (entry_id,)
         )
         await db.execute("DELETE FROM entries WHERE id=?", (entry_id,))
         await db.commit()
+
+
+async def upsert_alias(
+    alias_name: str,
+    alias_category: str,
+    canonical_name: str,
+    canonical_category: str,
+) -> None:
+    """Record that alias_name is a permanent alias for canonical_name after a merge."""
+    async with aiosqlite.connect(settings.db_path) as db:
+        await db.execute(
+            "INSERT INTO entity_aliases "
+            "(alias_name, alias_category, canonical_name, canonical_category, created_at) "
+            "VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(alias_name, alias_category) DO UPDATE SET "
+            "canonical_name=excluded.canonical_name, canonical_category=excluded.canonical_category",
+            (alias_name, alias_category, canonical_name, canonical_category, _now()),
+        )
+        await db.commit()
+
+
+async def resolve_alias(name: str, category: str) -> tuple[str, str] | None:
+    """Return (canonical_name, canonical_category) if this name is a known alias, else None."""
+    async with aiosqlite.connect(settings.db_path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT canonical_name, canonical_category FROM entity_aliases "
+            "WHERE LOWER(alias_name)=LOWER(?) AND alias_category=?",
+            (name, category),
+        ) as cur:
+            row = await cur.fetchone()
+    return (row["canonical_name"], row["canonical_category"]) if row else None
 
 
 async def find_similar_entity_names(name: str) -> list[str]:

@@ -10,7 +10,7 @@ from chronos.db import queries
 from chronos.db.schema import init_db
 from chronos.indexer.agent import index_session
 from chronos.indexer.dossier import sweep_and_promote
-from chronos.vault.writer import append_journal, append_chat_exchange
+from chronos.vault.writer import append_chat_exchange, append_journal
 from chronos.vector.store import upsert
 
 logger = logging.getLogger(__name__)
@@ -175,6 +175,12 @@ def _write_dossier(name: str, category: str, facts: list[str]) -> str:
 async def _handle_entity(entity, vault_path: str, entry_id: str, entry_timestamp: str = "") -> None:
     """Route an extracted entity through the candidate/promotion logic."""
     from chronos.indexer.disambiguator import find_similar_entities
+
+    # If this name was previously merged into another entity, silently redirect.
+    canonical = await queries.resolve_alias(entity.name, entity.category)
+    if canonical:
+        logger.info("Entity '%s' is an alias for '%s' — redirecting", entity.name, canonical[0])
+        entity.name, entity.category = canonical
 
     similar = await find_similar_entities(entity.name)
     if similar:

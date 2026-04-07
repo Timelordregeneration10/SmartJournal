@@ -20,14 +20,20 @@ from chronos.db.queries import (
     merge_entity_candidates,
     remove_entry_from_candidates,
     resolve_clarification,
+    set_candidate_hidden,
     update_candidate_category,
     upsert_entity,
 )
 from chronos.db.schema import init_db
 from chronos.indexer.librarian import answer as librarian_answer
 from chronos.indexer.vision import bytes_to_data_uri, describe_image
-from chronos.ingestion.pipeline import ingest_journal, _run_indexer
-from chronos.vault.writer import read_chat_day, read_day, read_entry_raw, update_entry_in_vault
+from chronos.ingestion.pipeline import _run_indexer, ingest_journal
+from chronos.vault.writer import (
+    read_chat_day,
+    read_day,
+    read_entry_raw,
+    update_entry_in_vault,
+)
 from chronos.vector.store import search as vector_search
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
@@ -61,6 +67,34 @@ async def ingest(body: IngestRequest) -> IngestResponse:
     if not entry:
         raise HTTPException(status_code=500, detail="Entry not found after ingestion")
     return IngestResponse(entry_id=entry_id, vault_path=entry["vault_path"])
+
+
+class FractureRequest(BaseModel):
+    text: str
+
+
+@app.post("/ingest/fracture")
+async def fracture_ingest(body: FractureRequest) -> dict[str, Any]:
+    """Analyze a retrospective journal entry and return detected time segments.
+
+    Each segment includes inferred approximate_date, confidence, and reasoning.
+    The caller should present these to the user for confirmation, then POST each
+    confirmed segment to /ingest with is_fuzzy=True.
+    """
+    from chronos.indexer.fracture import fracture_journal
+
+    segments = await fracture_journal(body.text)
+    return {
+        "segments": [
+            {
+                "text": s.text,
+                "approximate_date": s.approximate_date,
+                "confidence": s.confidence,
+                "reasoning": s.reasoning,
+            }
+            for s in segments
+        ]
+    }
 
 
 @app.post("/ingest/photo", response_model=IngestResponse)
@@ -251,10 +285,27 @@ async def merge_entities(body: MergeEntitiesRequest) -> dict[str, Any]:
 
 @app.get("/entities/candidates")
 async def list_entity_candidates(
-    status: str | None = Query(None, description="Filter by status: 'candidate' or 'promoted'"),
+    status: str | None = Query("promoted", description="Filter by status: 'candidate' or 'promoted'. Defaults to 'promoted'."),
+    include_hidden: bool = Query(False, description="Include hidden entities."),
 ) -> list[dict[str, Any]]:
-    """List all entity candidates, ordered by mention count descending."""
-    return await list_candidates(status=status)
+    """List entity candidates, ordered by mention count descending. Defaults to promoted, non-hidden."""
+    return await list_candidates(status=status, include_hidden=include_hidden)
+
+
+class HideEntityRequest(BaseModel):
+    name: str
+    category: str = "Person"
+    hidden: bool = True
+
+
+@app.patch("/entities/candidates/hidden")
+async def set_entity_hidden(body: HideEntityRequest) -> dict[str, Any]:
+    """Show or hide an entity candidate."""
+    candidate = await get_candidate(body.name, body.category)
+    if not candidate:
+        raise HTTPException(status_code=404, detail=f"Candidate '{body.name}' ({body.category}) not found")
+    await set_candidate_hidden(body.name, body.category, body.hidden)
+    return {"name": body.name, "category": body.category, "hidden": body.hidden}
 
 
 class UpdateCandidateRequest(BaseModel):

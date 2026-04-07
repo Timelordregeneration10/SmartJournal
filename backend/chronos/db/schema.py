@@ -59,10 +59,16 @@ CREATE TABLE IF NOT EXISTS entity_candidates (
     vault_paths      TEXT     NOT NULL DEFAULT '[]',
     source_entry_ids TEXT     NOT NULL DEFAULT '[]',
     status           TEXT     NOT NULL DEFAULT 'candidate',
+    hidden           INTEGER  NOT NULL DEFAULT 0,
     first_seen       DATETIME NOT NULL,
     last_seen        DATETIME NOT NULL,
     PRIMARY KEY (name, category)
 );
+"""
+
+# Migration: add hidden flag to existing databases
+MIGRATE_ENTITY_CANDIDATES_HIDDEN = """
+ALTER TABLE entity_candidates ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
 """
 
 CREATE_PENDING_CLARIFICATIONS = """
@@ -94,6 +100,20 @@ CREATE TABLE IF NOT EXISTS app_settings (
 );
 """
 
+# Permanent alias map written when two entities are merged.
+# Any future mention of alias_name/alias_category is silently redirected to
+# canonical_name/canonical_category during ingestion.
+CREATE_ENTITY_ALIASES = """
+CREATE TABLE IF NOT EXISTS entity_aliases (
+    alias_name       TEXT NOT NULL,
+    alias_category   TEXT NOT NULL,
+    canonical_name   TEXT NOT NULL,
+    canonical_category TEXT NOT NULL,
+    created_at       DATETIME NOT NULL,
+    PRIMARY KEY (alias_name, alias_category)
+);
+"""
+
 
 async def init_db() -> None:
     settings.ensure_dirs()
@@ -106,6 +126,7 @@ async def init_db() -> None:
         await db.execute(CREATE_PENDING_CLARIFICATIONS)
         await db.execute(CREATE_BOT_SESSIONS)
         await db.execute(CREATE_APP_SETTINGS)
+        await db.execute(CREATE_ENTITY_ALIASES)
 
         # Add columns to existing databases (safe to run multiple times)
         existing_entry_cols = {
@@ -123,5 +144,7 @@ async def init_db() -> None:
         }
         if "source_entry_ids" not in existing_candidate_cols:
             await db.execute(MIGRATE_ENTITY_CANDIDATES_SOURCE_ENTRY_IDS)
+        if "hidden" not in existing_candidate_cols:
+            await db.execute(MIGRATE_ENTITY_CANDIDATES_HIDDEN)
 
         await db.commit()

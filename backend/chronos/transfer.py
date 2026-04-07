@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 import aiosqlite
-
 from chronos.config import settings
 
 logger = logging.getLogger(__name__)

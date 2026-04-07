@@ -7,7 +7,7 @@ import { EntryComposer } from "@/components/EntryComposer";
 import { fetcher } from "@/lib/api";
 import type { Entry } from "@/lib/types";
 
-export default function JournalPage() {
+export default function JournalsPage() {
   const [dateFilter, setDateFilter] = useState("");
   const [limit] = useState(50);
 
@@ -18,19 +18,25 @@ export default function JournalPage() {
     mutate();
   }, [mutate]);
 
-  const handleDeleted = useCallback((id: string) => {
-    mutate((prev) => prev?.filter((e) => e.id !== id), { revalidate: false });
-  }, [mutate]);
+  const handleDeleted = useCallback(
+    (id: string) => {
+      mutate((prev) => prev?.filter((e) => e.id !== id), { revalidate: false });
+    },
+    [mutate],
+  );
 
-  const handleUpdated = useCallback((updated: Entry) => {
-    mutate((prev) => prev?.map((e) => e.id === updated.id ? updated : e), { revalidate: false });
-  }, [mutate]);
+  const handleUpdated = useCallback(
+    (updated: Entry) => {
+      mutate((prev) => prev?.map((e) => (e.id === updated.id ? updated : e)), { revalidate: false });
+    },
+    [mutate],
+  );
 
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
       <header className="border-b border-zinc-200 bg-white px-6 py-4 dark:border-zinc-800 dark:bg-zinc-950">
-        <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Journal</h1>
+        <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Journals</h1>
       </header>
 
       <div className="flex flex-1 gap-0 overflow-hidden">
@@ -63,18 +69,13 @@ export default function JournalPage() {
                 Clear
               </button>
             )}
-            <span className="ml-auto text-xs text-zinc-400">
-              {entries ? `${entries.length} entries` : ""}
-            </span>
+            <span className="ml-auto text-xs text-zinc-400">{entries ? `${entries.length} entries` : ""}</span>
           </div>
 
           {isLoading && (
             <div className="space-y-3">
               {Array.from({ length: 4 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="h-20 rounded-xl bg-zinc-100 animate-pulse dark:bg-zinc-800"
-                />
+                <div key={i} className="h-20 rounded-xl bg-zinc-100 animate-pulse dark:bg-zinc-800" />
               ))}
             </div>
           )}

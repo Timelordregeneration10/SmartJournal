@@ -43,7 +43,11 @@ def _bot(_args: list[str]) -> None:
 def _start(_args: list[str]) -> None:
     import uvicorn
     from chronos.config import settings
-    from chronos.ingestion.scheduler import run_clarification_nudger, run_rollup_scheduler, run_scheduler
+    from chronos.ingestion.scheduler import (
+        run_clarification_nudger,
+        run_rollup_scheduler,
+        run_scheduler,
+    )
     from chronos.ingestion.telegram_bot import build_app, run_bot_async
 
     async def _run() -> None:

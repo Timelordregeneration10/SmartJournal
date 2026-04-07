@@ -5,8 +5,8 @@ import { usePathname } from "next/navigation";
 
 const NAV = [
   {
-    href: "/journal",
-    label: "Journal",
+    href: "/journals",
+    label: "Journals",
     icon: (
       <svg
         aria-hidden="true"
