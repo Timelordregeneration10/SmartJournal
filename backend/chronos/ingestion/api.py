@@ -9,7 +9,21 @@ from pydantic import BaseModel
 
 import json
 
-from chronos.db.queries import get_candidate, get_entries_by_ids, get_entry, list_candidates, list_entries, mark_candidate_promoted, upsert_entity
+from chronos.db.queries import (
+    delete_entry,
+    get_candidate,
+    merge_entity_candidates,
+    get_clarification,
+    get_entries_by_ids,
+    get_entry,
+    list_candidates,
+    list_entries,
+    mark_candidate_promoted,
+    upsert_entity,
+    get_pending_clarifications,
+    resolve_clarification,
+    dismiss_clarification,
+)
 from chronos.db.schema import init_db
 from chronos.indexer.librarian import answer as librarian_answer
 from chronos.indexer.vision import bytes_to_data_uri, describe_image
@@ -86,6 +100,35 @@ async def entry_detail(entry_id: str) -> dict[str, Any]:
     return {**row, "raw_content": raw}
 
 
+@app.delete("/entries/{entry_id}", status_code=204)
+async def delete_entry_endpoint(entry_id: str) -> None:
+    """Delete a journal entry and clean up all associated data.
+
+    Removes from: SQLite (entries, entry_entities, pending_clarifications,
+    entity_candidates vault refs), LanceDB vector store, and vault file.
+    The Kuzu graph Entry node is left as an orphan (no outgoing bridge edges).
+    """
+    from datetime import datetime as _dt
+    from chronos.vault.writer import remove_entry_from_vault
+    from chronos.vector.store import delete as vector_delete
+
+    row = await get_entry(entry_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Entry not found")
+
+    vault_path: str = row["vault_path"]
+    timestamp = _dt.fromisoformat(row["timestamp"])
+
+    # 1. Vault file — remove the entry block
+    remove_entry_from_vault(vault_path, timestamp)
+
+    # 2. LanceDB vector store
+    vector_delete(entry_id)
+
+    # 3. SQLite — entries, entry_entities, pending_clarifications, entity_candidates
+    await delete_entry(entry_id, vault_path)
+
+
 @app.get("/vault/journal/{date}")
 async def vault_journal_day(date: str) -> dict[str, str]:
     content = read_day(date)
@@ -138,6 +181,31 @@ async def promote_entity(body: PromoteEntityRequest) -> dict[str, Any]:
     await mark_candidate_promoted(body.name, body.category)
     await upsert_entity(body.name, body.category, dossier_path)
     return {"name": body.name, "category": body.category, "status": "promoted", "dossier_path": dossier_path}
+
+
+class MergeEntitiesRequest(BaseModel):
+    source_name: str
+    source_category: str = "Person"
+    target_name: str
+    target_category: str = "Person"
+
+
+@app.post("/entities/merge")
+async def merge_entities(body: MergeEntitiesRequest) -> dict[str, Any]:
+    """Absorb source entity into target: merge vault_paths, re-point entry_entities, delete source."""
+    if body.source_name.lower() == body.target_name.lower() and body.source_category == body.target_category:
+        raise HTTPException(status_code=400, detail="Source and target must be different entities")
+    if not await get_candidate(body.source_name, body.source_category):
+        raise HTTPException(status_code=404, detail=f"Source entity '{body.source_name}' not found")
+    entries_moved = await merge_entity_candidates(
+        body.source_name, body.source_category,
+        body.target_name, body.target_category,
+    )
+    return {
+        "merged": body.source_name,
+        "into": body.target_name,
+        "entries_moved": entries_moved,
+    }
 
 
 @app.get("/entities/candidates")
@@ -196,6 +264,51 @@ async def resolve_time(body: ResolveTimeRequest) -> dict[str, Any]:
 async def vault_day(date: str) -> dict[str, str]:
     """Backwards-compatible alias — returns journal vault for the given date."""
     return await vault_journal_day(date)
+
+
+# ---------------------------------------------------------------------------
+# Clarification Inbox endpoints
+# ---------------------------------------------------------------------------
+
+
+@app.get("/clarifications")
+async def list_clarifications(
+    status: str | None = Query(None, description="Filter by status: pending | resolved | dismissed"),
+) -> list[dict[str, Any]]:
+    """List clarifications, defaulting to pending only when no status filter is provided."""
+    effective_status = status if status is not None else "pending"
+    return await get_pending_clarifications(status=effective_status)
+
+
+class ResolveClarificationRequest(BaseModel):
+    resolved_to: str
+
+
+@app.post("/clarifications/{clar_id}/resolve")
+async def resolve_clarification_endpoint(
+    clar_id: str, body: ResolveClarificationRequest
+) -> dict[str, Any]:
+    """Resolve a pending clarification and link the entry to the chosen entity."""
+    from chronos.ingestion.telegram_bot import _resolve_and_link
+
+    clar = await get_clarification(clar_id)
+    if not clar:
+        raise HTTPException(status_code=404, detail=f"Clarification '{clar_id}' not found")
+    if clar["status"] != "pending":
+        return {"id": clar_id, "status": clar["status"], "message": "Already resolved"}
+
+    await _resolve_and_link(clar, body.resolved_to)
+    return {"id": clar_id, "status": "resolved", "resolved_to": body.resolved_to}
+
+
+@app.post("/clarifications/{clar_id}/dismiss")
+async def dismiss_clarification_endpoint(clar_id: str) -> dict[str, Any]:
+    """Dismiss a clarification without linking."""
+    clar = await get_clarification(clar_id)
+    if not clar:
+        raise HTTPException(status_code=404, detail=f"Clarification '{clar_id}' not found")
+    await dismiss_clarification(clar_id)
+    return {"id": clar_id, "status": "dismissed"}
 
 
 # ---------------------------------------------------------------------------

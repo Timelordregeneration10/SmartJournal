@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -67,6 +68,27 @@ def read_day(date_str: str) -> str | None:
     """Read the full daily journal Markdown file for a given YYYY-MM-DD date string."""
     path = settings.vault_journal_dir / f"{date_str}.md"
     return path.read_text(encoding="utf-8") if path.exists() else None
+
+
+def remove_entry_from_vault(vault_path: str, timestamp: datetime) -> None:
+    """Remove an entry block from its daily vault file.
+
+    Each entry is written as:  \\n\\n---\\n### HH:MM UTC\\n\\n{content}\\n
+    We match on the exact timestamp header and remove the block up to (but not
+    including) the next entry separator or the end of the file.
+    """
+    full = settings.data_dir / vault_path
+    if not full.exists():
+        return
+    time_str = timestamp.astimezone(timezone.utc).strftime("%H:%M UTC")
+    content = full.read_text(encoding="utf-8")
+    # Match from the \n\n--- separator through the content up to the next separator or EOF.
+    pattern = r"\n\n---\n### " + re.escape(time_str) + r"\n\n.*?(?=\n\n---\n###|\Z)"
+    new_content = re.sub(pattern, "", content, count=1, flags=re.DOTALL)
+    if new_content.strip():
+        full.write_text(new_content, encoding="utf-8")
+    else:
+        full.unlink(missing_ok=True)
 
 
 def read_chat_day(date_str: str) -> str | None:

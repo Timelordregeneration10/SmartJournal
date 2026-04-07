@@ -86,7 +86,7 @@ export default function JournalPage() {
           {entries && entries.length > 0 && (
             <div className="space-y-3">
               {entries.map((entry) => (
-                <EntryCard key={entry.id} entry={entry} />
+                <EntryCard key={entry.id} entry={entry} onDeleted={mutate} />
               ))}
             </div>
           )}

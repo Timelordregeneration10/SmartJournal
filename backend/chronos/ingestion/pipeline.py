@@ -173,6 +173,15 @@ def _write_dossier(name: str, category: str, facts: list[str]) -> str:
 
 async def _handle_entity(entity, vault_path: str, entry_id: str) -> None:
     """Route an extracted entity through the candidate/promotion logic."""
+    from chronos.indexer.disambiguator import find_similar_entities
+
+    similar = await find_similar_entities(entity.name)
+    if similar:
+        options = similar + ["__new__"]
+        await queries.create_clarification(entry_id, entity.name, options)
+        logger.info("Ambiguous entity '%s' queued for clarification (similar: %s)", entity.name, similar)
+        return  # defer all linking until user resolves
+
     mention_count, vault_paths, status = await queries.upsert_candidate(
         entity.name, entity.category, vault_path
     )

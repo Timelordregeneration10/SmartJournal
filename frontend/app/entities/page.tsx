@@ -23,6 +23,13 @@ export default function EntitiesPage() {
     fetcher
   );
 
+  // All entities across both statuses — needed to populate merge target dropdown.
+  // Load lazily: only fetch when needed (passed down as a thunk).
+  const { data: allEntities } = useSWR<EntityCandidate[]>(
+    "/api/entities/candidates",
+    fetcher
+  );
+
   return (
     <div className="flex h-full flex-col">
       <header className="border-b border-zinc-200 bg-white px-6 py-4 dark:border-zinc-800 dark:bg-zinc-950">
@@ -78,20 +85,12 @@ export default function EntitiesPage() {
               <thead className="bg-zinc-50 dark:bg-zinc-800/50">
                 <tr>
                   <th className="text-left px-4 py-2.5 text-xs font-medium text-zinc-500">Name</th>
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-zinc-500">
-                    Category
-                  </th>
+                  <th className="text-left px-4 py-2.5 text-xs font-medium text-zinc-500">Category</th>
                   {tab === "candidate" && (
-                    <th className="text-left px-4 py-2.5 text-xs font-medium text-zinc-500">
-                      Mentions
-                    </th>
+                    <th className="text-left px-4 py-2.5 text-xs font-medium text-zinc-500">Mentions</th>
                   )}
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-zinc-500">
-                    First seen
-                  </th>
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-zinc-500">
-                    Last seen
-                  </th>
+                  <th className="text-left px-4 py-2.5 text-xs font-medium text-zinc-500">First seen</th>
+                  <th className="text-left px-4 py-2.5 text-xs font-medium text-zinc-500">Last seen</th>
                   <th className="px-4 py-2.5" />
                 </tr>
               </thead>
@@ -101,7 +100,8 @@ export default function EntitiesPage() {
                     key={`${entity.name}-${entity.category}`}
                     entity={entity}
                     showMentions={tab === "candidate"}
-                    onPromoted={() => mutate()}
+                    allEntities={allEntities ?? []}
+                    onMutate={() => mutate()}
                   />
                 ))}
               </tbody>
@@ -116,14 +116,26 @@ export default function EntitiesPage() {
 function EntityRow({
   entity,
   showMentions,
-  onPromoted,
+  allEntities,
+  onMutate,
 }: {
   entity: EntityCandidate;
   showMentions: boolean;
-  onPromoted: () => void;
+  allEntities: EntityCandidate[];
+  onMutate: () => void;
 }) {
   const [promoting, setPromoting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Merge state
+  const [merging, setMerging] = useState(false);
+  const [mergeTarget, setMergeTarget] = useState("");
+  const [mergePending, setMergePending] = useState(false);
+
+  // Other entities in the same category that aren't this one
+  const mergeOptions = allEntities.filter(
+    (e) => e.category === entity.category && e.name !== entity.name
+  );
 
   async function handlePromote() {
     setPromoting(true);
@@ -131,12 +143,34 @@ function EntityRow({
       const result = await api.promoteEntity(entity.name, entity.category);
       setToast(result.status === "already_promoted" ? "Already promoted" : "Promoted!");
       setTimeout(() => setToast(null), 3000);
-      onPromoted();
+      onMutate();
     } catch {
       setToast("Failed");
       setTimeout(() => setToast(null), 3000);
     } finally {
       setPromoting(false);
+    }
+  }
+
+  async function handleMerge() {
+    if (!mergeTarget) return;
+    const target = allEntities.find((e) => e.name === mergeTarget);
+    if (!target) return;
+    setMergePending(true);
+    try {
+      const result = await api.mergeEntities(
+        entity.name, entity.category,
+        target.name, target.category,
+      );
+      setToast(`Merged into ${result.into}`);
+      setTimeout(() => setToast(null), 3000);
+      setMerging(false);
+      onMutate();
+    } catch {
+      setToast("Merge failed");
+      setTimeout(() => setToast(null), 3000);
+    } finally {
+      setMergePending(false);
     }
   }
 
@@ -157,25 +191,70 @@ function EntityRow({
       )}
       <td className="px-4 py-3 text-xs text-zinc-400">{formatDate(entity.first_seen)}</td>
       <td className="px-4 py-3 text-xs text-zinc-400">{formatDate(entity.last_seen)}</td>
-      <td className="px-4 py-3 text-right">
+      <td className="px-4 py-3">
         {toast ? (
           <span className="text-xs text-emerald-600 dark:text-emerald-400">{toast}</span>
-        ) : entity.status === "candidate" ? (
-          <button
-            type="button"
-            onClick={handlePromote}
-            disabled={promoting}
-            className="text-xs rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 transition-colors dark:border-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300 dark:hover:bg-indigo-900/50"
-          >
-            {promoting ? "…" : "Promote"}
-          </button>
+        ) : merging ? (
+          /* Merge picker */
+          <div className="flex items-center gap-2">
+            <select
+              value={mergeTarget}
+              onChange={(e) => setMergeTarget(e.target.value)}
+              className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-800 focus:border-indigo-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 max-w-40"
+            >
+              <option value="">Merge into…</option>
+              {mergeOptions.map((o) => (
+                <option key={o.name} value={o.name}>
+                  {o.name} ({o.mention_count})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleMerge}
+              disabled={!mergeTarget || mergePending}
+              className="text-xs rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 transition-colors dark:border-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300"
+            >
+              {mergePending ? "…" : "Confirm"}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMerging(false); setMergeTarget(""); }}
+              className="text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+            >
+              Cancel
+            </button>
+          </div>
         ) : (
-          <a
-            href={`/graph?person=${entity.name.toLowerCase().replace(/ /g, "_")}`}
-            className="text-xs text-indigo-600 hover:underline dark:text-indigo-400"
-          >
-            View graph →
-          </a>
+          /* Default actions */
+          <div className="flex items-center gap-2 justify-end">
+            <button
+              type="button"
+              onClick={() => setMerging(true)}
+              disabled={mergeOptions.length === 0}
+              title={mergeOptions.length === 0 ? "No other entities to merge into" : "Merge into another entity"}
+              className="text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            >
+              Merge
+            </button>
+            {entity.status === "candidate" ? (
+              <button
+                type="button"
+                onClick={handlePromote}
+                disabled={promoting}
+                className="text-xs rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 transition-colors dark:border-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300 dark:hover:bg-indigo-900/50"
+              >
+                {promoting ? "…" : "Promote"}
+              </button>
+            ) : (
+              <a
+                href={`/graph?person=${entity.name.toLowerCase().replace(/ /g, "_")}`}
+                className="text-xs text-indigo-600 hover:underline dark:text-indigo-400"
+              >
+                View graph →
+              </a>
+            )}
+          </div>
         )}
       </td>
     </tr>

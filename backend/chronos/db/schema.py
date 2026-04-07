@@ -59,6 +59,28 @@ CREATE TABLE IF NOT EXISTS entity_candidates (
 );
 """
 
+CREATE_PENDING_CLARIFICATIONS = """
+CREATE TABLE IF NOT EXISTS pending_clarifications (
+    id              TEXT PRIMARY KEY,
+    source_entry_id TEXT NOT NULL,
+    entity_string   TEXT NOT NULL,
+    options         TEXT NOT NULL DEFAULT '[]',
+    status          TEXT NOT NULL DEFAULT 'pending',
+    created_at      DATETIME NOT NULL,
+    resolved_at     DATETIME,
+    resolved_to     TEXT,
+    last_nudged_at  DATETIME,
+    FOREIGN KEY (source_entry_id) REFERENCES entries(id)
+);
+"""
+
+CREATE_BOT_SESSIONS = """
+CREATE TABLE IF NOT EXISTS bot_sessions (
+    chat_id   INTEGER PRIMARY KEY,
+    last_seen DATETIME NOT NULL
+);
+"""
+
 
 async def init_db() -> None:
     settings.ensure_dirs()
@@ -68,6 +90,8 @@ async def init_db() -> None:
         await db.execute(CREATE_ENTITIES)
         await db.execute(CREATE_ENTRY_ENTITIES)
         await db.execute(CREATE_ENTITY_CANDIDATES)
+        await db.execute(CREATE_PENDING_CLARIFICATIONS)
+        await db.execute(CREATE_BOT_SESSIONS)
 
         # Add entry_type column to existing databases (safe to run multiple times)
         existing_cols = {

@@ -77,6 +77,15 @@ async def search(
     ]
 
 
+def delete(entry_id: str) -> None:
+    """Remove an entry from the vector store. No-op if the entry doesn't exist."""
+    try:
+        table = _get_table()
+        table.delete(f"id = '{entry_id}'")
+    except Exception:
+        logger.debug("Vector delete skipped for entry %s (table may not exist yet)", entry_id)
+
+
 async def upsert(entry_id: str, summary: str, timestamp: datetime) -> None:
     if not summary:
         return

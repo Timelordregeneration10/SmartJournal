@@ -10,6 +10,51 @@ from chronos.ingestion.pipeline import index_pending_chat
 logger = logging.getLogger(__name__)
 
 
+async def run_clarification_nudger(app: object) -> None:
+    """After each chat-index cycle, push Telegram nudges for un-answered clarifications.
+
+    Skips clarifications that were already nudged within the current interval to
+    avoid re-sending the same question every 8 hours.
+    """
+    from chronos.db import queries
+    from chronos.ingestion.telegram_bot import build_nudge_message
+
+    interval = settings.chat_index_interval_hours * 3600
+    logger.info("Clarification nudger started — will check every %d hour(s).", settings.chat_index_interval_hours)
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            pending = await queries.get_pending_clarifications(status="pending")
+            if not pending:
+                continue
+            chat_ids = await queries.get_bot_chat_ids()
+            if not chat_ids:
+                continue
+
+            now_iso = datetime.now(timezone.utc).isoformat()
+            for clar in pending:
+                # Skip if nudged recently (within the same interval window).
+                last = clar.get("last_nudged_at")
+                if last:
+                    from datetime import timedelta as _td
+                    last_dt = datetime.fromisoformat(last)
+                    if (datetime.now(timezone.utc) - last_dt).total_seconds() < interval:
+                        continue
+
+                text, keyboard = build_nudge_message(clar)
+                for chat_id in chat_ids:
+                    try:
+                        await app.bot.send_message(  # type: ignore[attr-defined]
+                            chat_id, text, reply_markup=keyboard, parse_mode="Markdown"
+                        )
+                    except Exception:
+                        logger.exception("Failed to send clarification nudge to chat_id=%s", chat_id)
+                await queries.mark_clarification_nudged(clar["id"])
+                logger.info("Nudged clarification %s for entity '%s'", clar["id"], clar["entity_string"])
+        except Exception:
+            logger.exception("Clarification nudger failed.")
+
+
 async def run_rollup_scheduler() -> None:
     """Backfill all missing monthly rollups on startup, then daily: generate
     a rollup for the previous month if it's within the first 3 days of a new month.

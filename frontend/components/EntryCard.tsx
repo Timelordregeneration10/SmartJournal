@@ -18,12 +18,15 @@ function formatTs(ts: string) {
 
 interface Props {
   entry: Entry;
+  onDeleted?: () => void;
 }
 
-export function EntryCard({ entry }: Props) {
+export function EntryCard({ entry, onDeleted }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [detail, setDetail] = useState<EntryDetail | null>(null);
   const [loading, setLoading] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   async function toggle() {
     if (!expanded && !detail) {
@@ -36,6 +39,17 @@ export function EntryCard({ entry }: Props) {
       }
     }
     setExpanded((v) => !v);
+  }
+
+  async function handleDelete() {
+    setDeleting(true);
+    try {
+      await api.deleteEntry(entry.id);
+      onDeleted?.();
+    } catch {
+      setDeleting(false);
+      setConfirmDelete(false);
+    }
   }
 
   return (
@@ -56,23 +70,59 @@ export function EntryCard({ entry }: Props) {
             <p className="text-sm text-zinc-400 italic">No summary yet — indexing pending</p>
           )}
         </div>
-        <button
-          type="button"
-          onClick={toggle}
-          className="shrink-0 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 transition-colors"
-          aria-label={expanded ? "Collapse" : "Expand"}
-        >
-          <svg
-            aria-hidden="true"
-            className={`h-4 w-4 transition-transform ${expanded ? "rotate-180" : ""}`}
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={2}
+
+        <div className="flex items-center gap-1 shrink-0">
+          {/* Delete controls */}
+          {confirmDelete ? (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={deleting}
+                className="rounded px-2 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 transition-colors"
+              >
+                {deleting ? "…" : "Delete"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                className="rounded px-2 py-1 text-xs text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="text-zinc-300 hover:text-red-500 dark:text-zinc-600 dark:hover:text-red-400 transition-colors"
+              aria-label="Delete entry"
+            >
+              <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+            </button>
+          )}
+
+          {/* Expand/collapse */}
+          <button
+            type="button"
+            onClick={toggle}
+            className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 transition-colors"
+            aria-label={expanded ? "Collapse" : "Expand"}
           >
-            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-          </svg>
-        </button>
+            <svg
+              aria-hidden="true"
+              className={`h-4 w-4 transition-transform ${expanded ? "rotate-180" : ""}`}
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth={2}
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
+        </div>
       </div>
 
       {expanded && (
