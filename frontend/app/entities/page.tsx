@@ -127,6 +127,11 @@ function EntityRow({
   const [promoting, setPromoting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Category edit state
+  const [editingCategory, setEditingCategory] = useState(false);
+  const [newCategory, setNewCategory] = useState(entity.category);
+  const [savingCategory, setSavingCategory] = useState(false);
+
   // Merge state
   const [merging, setMerging] = useState(false);
   const [mergeTarget, setMergeTarget] = useState("");
@@ -136,6 +141,23 @@ function EntityRow({
   const mergeOptions = allEntities.filter(
     (e) => e.category === entity.category && e.name !== entity.name
   );
+
+  async function handleCategoryUpdate() {
+    if (newCategory === entity.category) { setEditingCategory(false); return; }
+    setSavingCategory(true);
+    try {
+      await api.updateEntityCategory(entity.name, entity.category, newCategory);
+      setToast("Category updated");
+      setTimeout(() => setToast(null), 3000);
+      setEditingCategory(false);
+      onMutate();
+    } catch {
+      setToast("Failed");
+      setTimeout(() => setToast(null), 3000);
+    } finally {
+      setSavingCategory(false);
+    }
+  }
 
   async function handlePromote() {
     setPromoting(true);
@@ -178,9 +200,43 @@ function EntityRow({
     <tr className="hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors">
       <td className="px-4 py-3 font-medium text-zinc-800 dark:text-zinc-200">{entity.name}</td>
       <td className="px-4 py-3">
-        <span className="text-xs bg-zinc-100 text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300 rounded-full px-2 py-0.5">
-          {entity.category}
-        </span>
+        {editingCategory ? (
+          <div className="flex items-center gap-1">
+            <select
+              value={newCategory}
+              onChange={(e) => setNewCategory(e.target.value)}
+              className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-xs text-zinc-800 focus:border-indigo-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+            >
+              {["Person", "Place", "Project", "Topic"].map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleCategoryUpdate}
+              disabled={savingCategory}
+              className="text-xs text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 disabled:opacity-50"
+            >
+              {savingCategory ? "…" : "Save"}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setEditingCategory(false); setNewCategory(entity.category); }}
+              className="text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+            >
+              ✕
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setEditingCategory(true)}
+            title="Click to edit category"
+            className="text-xs bg-zinc-100 text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300 rounded-full px-2 py-0.5 hover:bg-zinc-200 dark:hover:bg-zinc-600 transition-colors"
+          >
+            {entity.category}
+          </button>
+        )}
       </td>
       {showMentions && (
         <td className="px-4 py-3">

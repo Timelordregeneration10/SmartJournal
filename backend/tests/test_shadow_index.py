@@ -118,6 +118,7 @@ async def test_upsert_candidate_merges_paths(tmp_path) -> None:
                 CREATE TABLE entity_candidates (
                     name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Person',
                     mention_count INTEGER NOT NULL DEFAULT 1, vault_paths TEXT NOT NULL DEFAULT '[]',
+                    source_entry_ids TEXT NOT NULL DEFAULT '[]',
                     status TEXT NOT NULL DEFAULT 'candidate',
                     first_seen DATETIME NOT NULL, last_seen DATETIME NOT NULL,
                     PRIMARY KEY (name, category)
@@ -125,8 +126,8 @@ async def test_upsert_candidate_merges_paths(tmp_path) -> None:
             """)
             await db.commit()
 
-        count1, paths1, status1 = await q.upsert_candidate("Alice", "Person", "vault/journal/2026-01-01.md")
-        count2, paths2, status2 = await q.upsert_candidate("Alice", "Person", "vault/journal/2026-01-15.md")
+        count1, paths1, status1 = await q.upsert_candidate("Alice", "Person", "vault/journal/2026-01-01.md", "entry-1")
+        count2, paths2, status2 = await q.upsert_candidate("Alice", "Person", "vault/journal/2026-01-15.md", "entry-2")
 
     assert count2 == 2
     assert "vault/journal/2026-01-01.md" in paths2

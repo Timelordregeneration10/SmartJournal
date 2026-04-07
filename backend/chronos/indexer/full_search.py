@@ -6,11 +6,14 @@ import logging
 from collections import Counter
 from typing import Any
 
-from openai import AsyncOpenAI
-
 from chronos.config import settings
-from chronos.db.queries import get_date_range, get_entity_mention_entries, list_entries_range
+from chronos.db.queries import (
+    get_date_range,
+    get_entity_mention_entries,
+    list_entries_range,
+)
 from chronos.indexer.librarian import _find_entity_facts
+from openai import AsyncOpenAI
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +98,7 @@ async def _classify_query(query: str) -> str | None:
                 {"role": "user", "content": query},
             ],
             temperature=0.0,
-            max_tokens=30,
+            max_completion_tokens=30,
             response_format={"type": "json_object"},
         )
         raw = (response.choices[0].message.content or "{}").strip()
@@ -323,7 +326,7 @@ async def full_search(
                 {"role": "user", "content": user_msg},
             ],
             temperature=0.3,
-            max_tokens=600,
+            max_completion_tokens=600,
             response_format={"type": "json_object"},
         )
         raw = (response.choices[0].message.content or "{}").strip()

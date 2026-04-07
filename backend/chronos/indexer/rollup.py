@@ -11,10 +11,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from openai import AsyncOpenAI
-
 from chronos.config import settings
 from chronos.db.queries import get_date_range, list_entries_range
+from openai import AsyncOpenAI
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +168,7 @@ def _build_rollup_markdown(
 async def _call_rollup_llm(month: str, summaries_text: str, entry_count: int) -> str:
     """Single LLM call → structured prose narrative string.
 
-    Uses settings.openai_model with temperature=0.4, max_tokens=1500.
+    Uses settings.openai_model with temperature=0.4, max_completion_tokens=1500.
     Returns empty string on failure (caller logs and skips).
     """
     client = _get_client()
@@ -187,7 +186,7 @@ async def _call_rollup_llm(month: str, summaries_text: str, entry_count: int) ->
                 {"role": "user", "content": user_msg},
             ],
             temperature=0.4,
-            max_tokens=1500,
+            max_completion_tokens=1500,
         )
         return (response.choices[0].message.content or "").strip()
     except Exception:

@@ -24,6 +24,11 @@ MIGRATE_IS_FUZZY = """
 ALTER TABLE entries ADD COLUMN is_fuzzy INTEGER NOT NULL DEFAULT 0;
 """
 
+# Migration: add source_entry_ids to entity_candidates for idempotent re-indexing
+MIGRATE_ENTITY_CANDIDATES_SOURCE_ENTRY_IDS = """
+ALTER TABLE entity_candidates ADD COLUMN source_entry_ids TEXT NOT NULL DEFAULT '[]';
+"""
+
 CREATE_ENTITIES = """
 CREATE TABLE IF NOT EXISTS entities (
     id           TEXT PRIMARY KEY,
@@ -48,13 +53,14 @@ CREATE TABLE IF NOT EXISTS entry_entities (
 
 CREATE_ENTITY_CANDIDATES = """
 CREATE TABLE IF NOT EXISTS entity_candidates (
-    name          TEXT     NOT NULL,
-    category      TEXT     NOT NULL DEFAULT 'Person',
-    mention_count INTEGER  NOT NULL DEFAULT 1,
-    vault_paths   TEXT     NOT NULL DEFAULT '[]',
-    status        TEXT     NOT NULL DEFAULT 'candidate',
-    first_seen    DATETIME NOT NULL,
-    last_seen     DATETIME NOT NULL,
+    name             TEXT     NOT NULL,
+    category         TEXT     NOT NULL DEFAULT 'Person',
+    mention_count    INTEGER  NOT NULL DEFAULT 1,
+    vault_paths      TEXT     NOT NULL DEFAULT '[]',
+    source_entry_ids TEXT     NOT NULL DEFAULT '[]',
+    status           TEXT     NOT NULL DEFAULT 'candidate',
+    first_seen       DATETIME NOT NULL,
+    last_seen        DATETIME NOT NULL,
     PRIMARY KEY (name, category)
 );
 """
@@ -101,14 +107,21 @@ async def init_db() -> None:
         await db.execute(CREATE_BOT_SESSIONS)
         await db.execute(CREATE_APP_SETTINGS)
 
-        # Add entry_type column to existing databases (safe to run multiple times)
-        existing_cols = {
+        # Add columns to existing databases (safe to run multiple times)
+        existing_entry_cols = {
             row[1]
             async for row in await db.execute("PRAGMA table_info(entries)")
         }
-        if "entry_type" not in existing_cols:
+        if "entry_type" not in existing_entry_cols:
             await db.execute(MIGRATE_ENTRY_TYPE)
-        if "is_fuzzy" not in existing_cols:
+        if "is_fuzzy" not in existing_entry_cols:
             await db.execute(MIGRATE_IS_FUZZY)
+
+        existing_candidate_cols = {
+            row[1]
+            async for row in await db.execute("PRAGMA table_info(entity_candidates)")
+        }
+        if "source_entry_ids" not in existing_candidate_cols:
+            await db.execute(MIGRATE_ENTITY_CANDIDATES_SOURCE_ENTRY_IDS)
 
         await db.commit()

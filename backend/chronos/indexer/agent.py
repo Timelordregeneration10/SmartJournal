@@ -61,9 +61,9 @@ async def index_session(raw_text: str, timestamp: datetime, owner_name: str = ""
     if owner_name:
         system += (
             f"\n- The journal author's name is {owner_name}. When first-person references "
-            f"(I, me, my, myself) appear and concrete facts about the author are stated, "
-            f"include {owner_name} as a Person entity with those facts. In triplets, use "
-            f"'{owner_name}' as the subject name for first-person actions."
+            f"(I, me, my, myself, 我, 我的) appear and concrete facts about the author are stated, "
+            f"include {owner_name} as a Person entity with those facts written in the input language. "
+            f"In triplets, always use '{owner_name}' verbatim as the subject name for first-person actions."
         )
 
     response = await client.chat.completions.create(

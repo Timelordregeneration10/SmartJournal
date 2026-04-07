@@ -5,11 +5,10 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from openai import AsyncOpenAI
-
 from chronos.config import settings
 from chronos.db.queries import get_date_range
 from chronos.vector.store import search as vector_search
+from openai import AsyncOpenAI
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +99,7 @@ async def resolve_fuzzy_date(text: str, fuzzy_date: str) -> ResolveResult:
                 {"role": "user", "content": user_msg},
             ],
             temperature=0.2,
-            max_tokens=200,
+            max_completion_tokens=200,
             response_format={"type": "json_object"},
         )
         raw = (response.choices[0].message.content or "{}").strip()

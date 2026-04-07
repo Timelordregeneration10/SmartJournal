@@ -94,7 +94,7 @@ async def index_pending_chat() -> int:
         for entry in session_entries:
             await queries.update_entry_index(entry["id"], result.summary, result.sentiment)
             for entity in result.entities:
-                await _handle_entity(entity, entry["vault_path"], entry["id"])
+                await _handle_entity(entity, entry["vault_path"], entry["id"], entry["timestamp"])
             try:
                 await upsert(entry["id"], result.summary, ts)
             except Exception:
@@ -172,7 +172,7 @@ def _write_dossier(name: str, category: str, facts: list[str]) -> str:
     return str(path.relative_to(settings.data_dir))
 
 
-async def _handle_entity(entity, vault_path: str, entry_id: str) -> None:
+async def _handle_entity(entity, vault_path: str, entry_id: str, entry_timestamp: str = "") -> None:
     """Route an extracted entity through the candidate/promotion logic."""
     from chronos.indexer.disambiguator import find_similar_entities
 
@@ -184,7 +184,7 @@ async def _handle_entity(entity, vault_path: str, entry_id: str) -> None:
         return  # defer all linking until user resolves
 
     mention_count, vault_paths, status = await queries.upsert_candidate(
-        entity.name, entity.category, vault_path
+        entity.name, entity.category, vault_path, entry_id, entry_timestamp
     )
 
     if status == "promoted":
@@ -258,8 +258,9 @@ async def _run_indexer(entry_id: str, raw_text: str, timestamp: datetime, vault_
 
     await queries.update_entry_index(entry_id, result.summary, result.sentiment)
 
+    ts_str = timestamp.isoformat()
     for entity in result.entities:
-        await _handle_entity(entity, vault_path, entry_id)
+        await _handle_entity(entity, vault_path, entry_id, ts_str)
 
     try:
         await upsert(entry_id, result.summary, timestamp)

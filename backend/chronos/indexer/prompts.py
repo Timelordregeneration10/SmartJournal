@@ -37,6 +37,11 @@ Rules:
   DESCRIBED_AS: Person→Trait (a character quality, e.g. "ambitious", "kind")
   EVOLVED_FROM: Concept→Concept (a project or idea evolved from another)
 - Only include triplets for relationships explicitly stated or strongly implied.
+
+Language rules:
+- Write summary, events, tasks, and facts in the same language as the journal input. If the input is in Chinese, output those fields in Chinese. If English, use English. Match the dominant language of the entry.
+- Entity names (the "name" field and triplet subject/object values) must be copied verbatim from the source text — never translate, transliterate, or normalise them. If the user wrote "阿明", use "阿明", not "Ah Ming". If they wrote "Monica", use "Monica", not "莫妮卡".
+- When the user mixes languages, apply the language rule per-field: narrative fields follow the dominant language, entity names follow however the user spelled them in the text.
 """
 
 INDEXER_USER_TEMPLATE = """\

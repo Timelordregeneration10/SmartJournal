@@ -91,6 +91,20 @@ def remove_entry_from_vault(vault_path: str, timestamp: datetime) -> None:
         full.unlink(missing_ok=True)
 
 
+def update_entry_in_vault(vault_path: str, timestamp: datetime, new_content: str) -> None:
+    """Replace the content of an entry block in its daily vault file, preserving the header."""
+    full = settings.data_dir / vault_path
+    if not full.exists():
+        return
+    time_str = timestamp.astimezone(timezone.utc).strftime("%H:%M UTC")
+    content = full.read_text(encoding="utf-8")
+    # Capture the header in group 1, replace everything after it up to next entry or EOF.
+    pattern = r"(\n\n---\n### " + re.escape(time_str) + r"\n\n).*?(?=\n\n---\n###|\Z)"
+    replacement = r"\g<1>" + new_content.strip() + "\n"
+    updated = re.sub(pattern, replacement, content, count=1, flags=re.DOTALL)
+    full.write_text(updated, encoding="utf-8")
+
+
 def read_chat_day(date_str: str) -> str | None:
     """Read the full daily chat Markdown file for a given YYYY-MM-DD date string."""
     path = settings.vault_chat_dir / f"{date_str}.md"

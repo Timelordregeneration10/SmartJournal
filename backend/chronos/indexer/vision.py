@@ -3,9 +3,8 @@ from __future__ import annotations
 import base64
 import logging
 
-from openai import AsyncOpenAI
-
 from chronos.config import settings
+from openai import AsyncOpenAI
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +46,6 @@ async def describe_image(image_url: str) -> str:
                 ],
             }
         ],
-        max_tokens=150,
+        max_completion_tokens=150,
     )
     return (response.choices[0].message.content or "").strip()

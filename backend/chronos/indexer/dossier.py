@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import json
 
-from openai import AsyncOpenAI
-
 from chronos.config import settings
+from openai import AsyncOpenAI
 
 DOSSIER_SYSTEM = """You are a personal archivist. Given raw journal excerpts that all mention a
 specific person or entity, synthesize a concise JSON profile. Return exactly:
@@ -59,7 +58,7 @@ async def sweep_and_promote(name: str, category: str, vault_paths: list[str]) ->
             {"role": "user", "content": user_msg},
         ],
         temperature=0.2,
-        max_tokens=500,
+        max_completion_tokens=500,
         response_format={"type": "json_object"},
     )
     raw = (response.choices[0].message.content or "{}").strip()

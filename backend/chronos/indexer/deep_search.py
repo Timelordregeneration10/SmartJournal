@@ -7,12 +7,15 @@ from collections import Counter
 from datetime import date, timedelta
 from typing import Any
 
-from openai import AsyncOpenAI
-
 from chronos.config import settings
-from chronos.db.queries import get_date_range, get_entity_mention_entries, list_entries_range
+from chronos.db.queries import (
+    get_date_range,
+    get_entity_mention_entries,
+    list_entries_range,
+)
 from chronos.indexer.librarian import _find_entity_facts
 from chronos.vault.writer import read_chat_day, read_day
+from openai import AsyncOpenAI
 
 MANAGER_SYSTEM = """You are a research strategist analyzing a personal journal. Given a user
 question and the journal's date range, produce a research plan.
@@ -152,7 +155,7 @@ async def _generate_directive(query: str, date_from: str, date_to: str) -> dict:
             {"role": "user", "content": user_msg},
         ],
         temperature=0.2,
-        max_tokens=200,
+        max_completion_tokens=200,
         response_format={"type": "json_object"},
     )
     raw = (response.choices[0].message.content or "{}").strip()
@@ -191,7 +194,7 @@ async def _run_worker(
                 {"role": "user", "content": user_msg},
             ],
             temperature=0.1,
-            max_tokens=400,
+            max_completion_tokens=400,
             response_format={"type": "json_object"},
         )
         raw = (response.choices[0].message.content or "").strip()
@@ -272,7 +275,7 @@ async def _synthesize(
             {"role": "user", "content": user_msg},
         ],
         temperature=0.4,
-        max_tokens=350,
+        max_completion_tokens=350,
     )
     return (response.choices[0].message.content or "").strip()
 
@@ -396,7 +399,8 @@ async def deep_search(
     connection_trend: dict | None = None
 
     if use_anchor_zoom:
-        all_entries = await get_entity_mention_entries(entity_name, resolved_from, resolved_to)  # type: ignore[arg-type]
+        # type: ignore[arg-type]
+        all_entries = await get_entity_mention_entries(entity_name, resolved_from, resolved_to)
         connection_trend = _mention_trend(all_entries) if all_entries else None
         windows = await _anchor_windows(entity_name, resolved_from, resolved_to)  # type: ignore[arg-type]
 

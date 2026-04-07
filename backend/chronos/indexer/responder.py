@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from openai import AsyncOpenAI
-
 from chronos.config import settings
+from openai import AsyncOpenAI
 
 RESPONDER_SYSTEM = """\
 You are Chronos, a warm and caring personal journal companion. \
@@ -33,6 +32,6 @@ async def generate_reply(conversation: list[str]) -> str:
         model=settings.openai_model,
         messages=messages,
         temperature=0.8,
-        max_tokens=120,
+        max_completion_tokens=120,
     )
     return (response.choices[0].message.content or "").strip()

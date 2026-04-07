@@ -109,39 +109,147 @@ async def get_entries_by_ids(entry_ids: list[str]) -> list[dict[str, Any]]:
     return [by_id[eid] for eid in entry_ids if eid in by_id]
 
 
-async def upsert_candidate(name: str, category: str, vault_path: str) -> tuple[int, list[str], str]:
-    """Increment mention count and append vault_path. Returns (new_count, vault_paths, status)."""
+async def upsert_candidate(
+    name: str, category: str, vault_path: str, entry_id: str = "", entry_timestamp: str = ""
+) -> tuple[int, list[str], str]:
+    """Upsert an entity candidate. mention_count only increments once per unique entry_id.
+
+    entry_timestamp (ISO string) is used for first_seen/last_seen so they reflect
+    the journal date, not the DB clock. Falls back to now() when not provided.
+
+    Returns (mention_count, vault_paths, status).
+    """
     now = _now()
+    ts = entry_timestamp or now
     async with aiosqlite.connect(settings.db_path) as db:
         db.row_factory = aiosqlite.Row
-        # Insert if not exists (already-promoted rows are left alone by the UPDATE below)
         await db.execute(
-            "INSERT OR IGNORE INTO entity_candidates (name, category, mention_count, vault_paths, status, first_seen, last_seen) "
-            "VALUES (?, ?, 0, '[]', 'candidate', ?, ?)",
-            (name, category, now, now),
+            "INSERT OR IGNORE INTO entity_candidates "
+            "(name, category, mention_count, vault_paths, source_entry_ids, status, first_seen, last_seen) "
+            "VALUES (?, ?, 0, '[]', '[]', 'candidate', ?, ?)",
+            (name, category, ts, ts),
         )
-        # Fetch current row
         async with db.execute(
-            "SELECT mention_count, vault_paths, status FROM entity_candidates WHERE name=? AND category=?",
+            "SELECT mention_count, vault_paths, source_entry_ids, status "
+            "FROM entity_candidates WHERE name=? AND category=?",
             (name, category),
         ) as cur:
             row = await cur.fetchone()
+
         current_paths: list[str] = json.loads(row["vault_paths"])
-        if vault_path not in current_paths:
+        source_ids: list[str] = json.loads(row["source_entry_ids"] or "[]")
+
+        if vault_path and vault_path not in current_paths:
             current_paths.append(vault_path)
-        new_count = row["mention_count"] + 1
+
+        # Only count this entry once — idempotent on re-index
+        if entry_id and entry_id not in source_ids:
+            source_ids.append(entry_id)
+            new_count = row["mention_count"] + 1
+        else:
+            new_count = row["mention_count"]
+
         await db.execute(
-            "UPDATE entity_candidates SET mention_count=?, vault_paths=?, last_seen=? WHERE name=? AND category=?",
-            (new_count, json.dumps(current_paths), now, name, category),
+            "UPDATE entity_candidates SET mention_count=?, vault_paths=?, source_entry_ids=?, last_seen=? "
+            "WHERE name=? AND category=?",
+            (new_count, json.dumps(current_paths), json.dumps(source_ids), ts, name, category),
         )
         await db.commit()
-        # Re-fetch status (may still be 'promoted' if previously promoted)
         async with db.execute(
             "SELECT mention_count, vault_paths, status FROM entity_candidates WHERE name=? AND category=?",
             (name, category),
         ) as cur:
             row = await cur.fetchone()
     return (row["mention_count"], json.loads(row["vault_paths"]), row["status"])
+
+
+async def update_candidate_category(name: str, old_category: str, new_category: str) -> None:
+    """Change the category of a candidate (re-inserts with new PK, merges if target exists)."""
+    async with aiosqlite.connect(settings.db_path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT * FROM entity_candidates WHERE name=? AND category=?",
+            (name, old_category),
+        ) as cur:
+            old_row = await cur.fetchone()
+        if not old_row:
+            return
+
+        async with db.execute(
+            "SELECT * FROM entity_candidates WHERE name=? AND category=?",
+            (name, new_category),
+        ) as cur:
+            existing = await cur.fetchone()
+
+        if existing:
+            # Merge old into existing target
+            old_paths: list[str] = json.loads(old_row["vault_paths"])
+            tgt_paths: list[str] = json.loads(existing["vault_paths"])
+            merged_paths = tgt_paths + [p for p in old_paths if p not in tgt_paths]
+            old_ids: list[str] = json.loads(old_row["source_entry_ids"] or "[]")
+            tgt_ids: list[str] = json.loads(existing["source_entry_ids"] or "[]")
+            merged_ids = tgt_ids + [i for i in old_ids if i not in tgt_ids]
+            await db.execute(
+                "UPDATE entity_candidates SET vault_paths=?, source_entry_ids=?, mention_count=?, last_seen=? "
+                "WHERE name=? AND category=?",
+                (json.dumps(merged_paths), json.dumps(merged_ids), len(merged_ids) or existing["mention_count"],
+                 _now(), name, new_category),
+            )
+        else:
+            await db.execute(
+                "INSERT INTO entity_candidates "
+                "(name, category, mention_count, vault_paths, source_entry_ids, status, first_seen, last_seen) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (name, new_category, old_row["mention_count"], old_row["vault_paths"],
+                 old_row["source_entry_ids"] or "[]", old_row["status"],
+                 old_row["first_seen"], old_row["last_seen"]),
+            )
+
+        await db.execute(
+            "DELETE FROM entity_candidates WHERE name=? AND category=?", (name, old_category)
+        )
+        # Keep entities table in sync if promoted
+        await db.execute(
+            "UPDATE entities SET category=?, updated_at=? WHERE LOWER(name)=LOWER(?) AND category=?",
+            (new_category, _now(), name, old_category),
+        )
+        await db.commit()
+
+
+async def remove_entry_from_candidates(entry_id: str) -> None:
+    """Undo a single entry's contribution to entity_candidates before re-indexing.
+
+    Decrements mention_count for every candidate that lists this entry_id in
+    source_entry_ids, removes the entry_id from that list, and deletes any
+    candidate whose count drops to zero and is still 'candidate'.
+    """
+    async with aiosqlite.connect(settings.db_path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT name, category, mention_count, source_entry_ids "
+            "FROM entity_candidates WHERE source_entry_ids LIKE ?",
+            (f"%{entry_id}%",),
+        ) as cur:
+            rows = await cur.fetchall()
+
+        for row in rows:
+            source_ids: list[str] = json.loads(row["source_entry_ids"] or "[]")
+            if entry_id not in source_ids:
+                continue
+            source_ids.remove(entry_id)
+            new_count = max(0, row["mention_count"] - 1)
+            if new_count == 0:
+                await db.execute(
+                    "DELETE FROM entity_candidates WHERE name=? AND category=? AND status='candidate'",
+                    (row["name"], row["category"]),
+                )
+            else:
+                await db.execute(
+                    "UPDATE entity_candidates SET mention_count=?, source_entry_ids=? "
+                    "WHERE name=? AND category=?",
+                    (new_count, json.dumps(source_ids), row["name"], row["category"]),
+                )
+        await db.commit()
 
 
 async def mark_candidate_promoted(name: str, category: str) -> None:
@@ -473,6 +581,13 @@ async def get_bot_chat_ids() -> list[int]:
         async with db.execute("SELECT chat_id FROM bot_sessions") as cur:
             rows = await cur.fetchall()
     return [row["chat_id"] for row in rows]
+
+
+async def clear_entry_entities(entry_id: str) -> None:
+    """Remove all entity links for an entry (used before re-indexing)."""
+    async with aiosqlite.connect(settings.db_path) as db:
+        await db.execute("DELETE FROM entry_entities WHERE entry_id=?", (entry_id,))
+        await db.commit()
 
 
 async def get_setting(key: str) -> str | None:

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from chronos.db.queries import (
+    clear_entry_entities,
     delete_entry,
     dismiss_clarification,
     get_candidate,
@@ -17,14 +18,16 @@ from chronos.db.queries import (
     list_entries,
     mark_candidate_promoted,
     merge_entity_candidates,
+    remove_entry_from_candidates,
     resolve_clarification,
+    update_candidate_category,
     upsert_entity,
 )
 from chronos.db.schema import init_db
 from chronos.indexer.librarian import answer as librarian_answer
 from chronos.indexer.vision import bytes_to_data_uri, describe_image
-from chronos.ingestion.pipeline import ingest_journal
-from chronos.vault.writer import read_chat_day, read_day, read_entry_raw
+from chronos.ingestion.pipeline import ingest_journal, _run_indexer
+from chronos.vault.writer import read_chat_day, read_day, read_entry_raw, update_entry_in_vault
 from chronos.vector.store import search as vector_search
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
@@ -132,6 +135,41 @@ async def delete_entry_endpoint(entry_id: str) -> None:
     await delete_entry(entry_id, vault_path)
 
 
+class UpdateEntryRequest(BaseModel):
+    raw_content: str
+
+
+@app.patch("/entries/{entry_id}")
+async def update_entry_endpoint(entry_id: str, body: UpdateEntryRequest) -> dict[str, Any]:
+    """Edit an entry's raw content and re-index it with AI."""
+    from datetime import datetime as _dt
+
+    from chronos.graph.store import delete_entry as graph_delete_entry
+    from chronos.vector.store import delete as vector_delete
+
+    row = await get_entry(entry_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Entry not found")
+
+    timestamp = _dt.fromisoformat(row["timestamp"])
+    vault_path: str = row["vault_path"]
+
+    # 1. Update vault content
+    update_entry_in_vault(vault_path, timestamp, body.raw_content)
+
+    # 2. Clear stale index data (undo old entity candidate counts before re-indexing)
+    vector_delete(entry_id)
+    await graph_delete_entry(entry_id)
+    await remove_entry_from_candidates(entry_id)
+    await clear_entry_entities(entry_id)
+
+    # 3. Re-index with new content
+    await _run_indexer(entry_id, body.raw_content, timestamp, vault_path)
+
+    updated = await get_entry(entry_id)
+    return updated
+
+
 @app.get("/vault/journal/{date}")
 async def vault_journal_day(date: str) -> dict[str, str]:
     content = read_day(date)
@@ -217,6 +255,25 @@ async def list_entity_candidates(
 ) -> list[dict[str, Any]]:
     """List all entity candidates, ordered by mention count descending."""
     return await list_candidates(status=status)
+
+
+class UpdateCandidateRequest(BaseModel):
+    name: str
+    old_category: str
+    new_category: str
+
+
+@app.patch("/entities/candidates")
+async def update_entity_candidate(body: UpdateCandidateRequest) -> dict[str, Any]:
+    """Update the category of an entity candidate."""
+    candidate = await get_candidate(body.name, body.old_category)
+    if not candidate:
+        raise HTTPException(status_code=404, detail=f"Candidate '{body.name}' ({body.old_category}) not found")
+    if body.old_category == body.new_category:
+        return dict(candidate)
+    await update_candidate_category(body.name, body.old_category, body.new_category)
+    updated = await get_candidate(body.name, body.new_category)
+    return updated or {}
 
 
 class DeepSearchRequest(BaseModel):

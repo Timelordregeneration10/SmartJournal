@@ -22,6 +22,10 @@ export default function JournalPage() {
     mutate((prev) => prev?.filter((e) => e.id !== id), { revalidate: false });
   }, [mutate]);
 
+  const handleUpdated = useCallback((updated: Entry) => {
+    mutate((prev) => prev?.map((e) => e.id === updated.id ? updated : e), { revalidate: false });
+  }, [mutate]);
+
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
@@ -90,7 +94,7 @@ export default function JournalPage() {
           {entries && entries.length > 0 && (
             <div className="space-y-3">
               {entries.map((entry) => (
-                <EntryCard key={entry.id} entry={entry} onDeleted={handleDeleted} />
+                <EntryCard key={entry.id} entry={entry} onDeleted={handleDeleted} onUpdated={handleUpdated} />
               ))}
             </div>
           )}
