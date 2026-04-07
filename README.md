@@ -1,5 +1,8 @@
 # Chronos
 
+> **License:** Free for personal, non-commercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+> Commercial use is strictly prohibited without a separate written agreement — [contact me](#license) to inquire.
+
 A local-first journaling engine. Send messages via Telegram or a REST API — Chronos automatically indexes them with GPT-4o-mini, tracks people and topics across time, and lets you search your journal with natural language.
 
 ## Features
@@ -131,3 +134,15 @@ uv run pytest
 # Run a single test file
 uv run pytest tests/test_api.py -v
 ```
+
+## License
+
+This project is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+
+You may freely use, modify, and self-host Chronos for personal or research purposes. **Commercial use — including use in any product, service, or organization that generates revenue — is strictly prohibited without a separate written agreement.**
+
+For commercial licensing inquiries, contact: [your-email@example.com]
+
+Contributions are accepted under the terms of the [Contributor License Agreement](CLA.md).
+
+© 2026 Haoyu Xu. All rights reserved.
