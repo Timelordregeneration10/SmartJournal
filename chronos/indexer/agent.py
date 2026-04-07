@@ -21,12 +21,23 @@ class EntityExtract:
 
 
 @dataclass
+class TripletExtract:
+    subject: str
+    subject_type: str  # Person | Event | Location | Concept
+    relation: str      # MET_AT | WORKS_ON | HAPPENED_IN | DESCRIBED_AS | EVOLVED_FROM
+    object: str
+    object_type: str   # Person | Event | Location | Concept | Trait
+    date: str | None = None
+
+
+@dataclass
 class IndexResult:
     summary: str
     events: list[str]
     entities: list[EntityExtract]
     tasks: list[str]
     sentiment: float
+    triplets: list[TripletExtract] = field(default_factory=list)
 
 
 _client: AsyncOpenAI | None = None
@@ -73,10 +84,25 @@ async def index_session(raw_text: str, timestamp: datetime) -> IndexResult:
         if e.get("name")
     ]
 
+    triplets = [
+        TripletExtract(
+            subject=t["subject"],
+            subject_type=t["subject_type"],
+            relation=t["relation"],
+            object=t["object"],
+            object_type=t["object_type"],
+            date=t.get("date"),
+        )
+        for t in data.get("triplets", [])
+        if t.get("subject") and t.get("object") and t.get("relation")
+        and t.get("subject_type") and t.get("object_type")
+    ]
+
     return IndexResult(
         summary=data.get("summary", ""),
         events=data.get("events", []),
         entities=entities,
         tasks=data.get("tasks", []),
         sentiment=float(data.get("sentiment", 0.0)),
+        triplets=triplets,
     )

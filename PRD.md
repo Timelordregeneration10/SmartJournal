@@ -1,3 +1,105 @@
+# 📑 PRD: Phase 4.0 — GraphRAG Integration (The Knowledge Web)
+
+## 1. Executive Summary
+The goal of **GraphRAG** is to enable "Global Reasoning" across the user's history. While Vector RAG (LanceDB) finds *relevant snippets*, GraphRAG finds *relevant connections*. By extracting entities and their relationships (Triplets) and storing them in **Kùzu**, Chronos can answer high-level questions about social circles, career arcs, and life themes that span years.
+
+---
+
+## 2. Why Kùzu?
+* **Local-First:** Like SQLite and LanceDB, Kùzu is an embedded database (no server needed).
+* **Performance:** Built for high-speed graph analytics and complex joins.
+* **Cypher Support:** Uses the industry-standard query language for graphs.
+* **Scalability:** Handles millions of nodes/edges on a laptop—perfect for a lifetime of journaling.
+
+---
+
+## 3. Data Schema (The Graph Model)
+
+We will implement a **Heterogeneous Graph** to represent the "World of the User."
+
+### 3.1 Node Types
+* **`Person`**: (slug, name, sentiment_avg, focus_score)
+* **`Event`**: (id, title, date, importance)
+* **`Location`**: (name, type: "city"|"country"|"venue")
+* **`Concept`**: (name, type: "project"|"topic"|"hobby")
+* **`Entry`**: (id, date, vault_path) — *The bridge to the Raw Vault.*
+
+### 3.2 Edge Types (Relationships)
+* `(Person)-[:MET_AT]->(Event/Location)`
+* `(Person)-[:WORKS_ON]->(Concept)`
+* `(Event)-[:HAPPENED_IN]->(Location)`
+* `(Person)-[:DESCRIBED_AS]->(Trait)` — *Feeds the Character Synthesis.*
+* `(Concept)-[:EVOLVED_FROM]->(Concept)` — *Tracks project pivots.*
+
+---
+
+## 4. The Extraction Pipeline
+
+### 4.1 Triplet Extraction (The "Brain")
+The **Indexer Agent** (Phase 1.2) is updated to return a `triplets` array alongside the summary and entities.
+* **Instruction:** "Extract relationships in the format `(Subject) - [Relationship] -> (Object)`. Focus on how people are connected to events, places, and each other."
+
+### 4.2 Deduplication & Entity Resolution
+Before inserting into Kùzu, the **Shadow Index** logic is applied:
+* If "Iris" and "Iris Wang" appear, the system checks the `entity_candidates` table to ensure they map to the same node in Kùzu.
+
+---
+
+## 5. Graph-Augmented Retrieval Logic
+
+When a user asks: *"How did my move to the US change my friendship with Yuki?"*
+
+1.  **Traversal:** The system finds the `Location(US)` node and the `Person(Yuki)` node.
+2.  **Pathfinding:** It looks for paths connecting these two nodes through `Event` or `Concept` nodes.
+3.  **Community Detection:** It identifies the "US Chapter" cluster and the "Yuki Relationship" cluster.
+4.  **Synthesis:** It compares the "Before" state (pre-US edges) and "After" state (post-US edges) to describe the change.
+
+
+
+---
+
+## 6. Functional Requirements
+
+### 4.1 Relationship Navigation (The "Memory Walk")
+* **Requirement:** In the UI (Phase 4), users must be able to click a person and see a "Social Map"—who else they are connected to and through which events.
+
+### 4.2 Global Reasoning
+* **Requirement:** Support queries like "Who are my most influential mentors in the last 2 years?"
+* **Logic:** Use PageRank or Centrality algorithms in Kùzu to find nodes with the most significant "Impact" edges in the career focus.
+
+---
+
+## 7. Technical Integration (The "Hook")
+
+```python
+# Kuzu ingestion logic to be added to ingestion/pipeline.py
+import kuzu
+
+db = kuzu.Database("data/kuzu")
+conn = kuzu.Connection(db)
+
+def ingest_to_graph(triplets):
+    for sub, rel, obj in triplets:
+        conn.execute(f"MERGE (a:Entity {{name: '{sub}'}}) "
+                     f"MERGE (b:Entity {{name: '{obj}'}}) "
+                     f"MERGE (a)-[r:{rel}]->(b)")
+```
+
+---
+
+## 8. Success Metrics
+* **Connectivity:** % of entries successfully linked to at least 2 other nodes.
+* **Search Depth:** Ability to answer "3-hop" questions (e.g., "Find the person I met through John at the London conference").
+* **Insight Quality:** User rating on the "Relational Coach" advice (Phase 3.5).
+
+---
+
+## 9. Next Steps
+1.  **Schema Definition:** Create the `kuzu_schema.cypher` file to initialize tables.
+2.  **Prompt Update:** Update GPT-4o-mini system instructions to include Triplet Extraction.
+3.  **Backfill:** Run a "Graph Rebuild" on existing entries to populate the initial network.
+
+
 ## 🎯 Phase 6: The Personalization Lens (The Last "Mind" Feature)
 Since the architecture is already in place, Phase 6 is mostly about **Instruction Tuning** and **Prompt Engineering.**
 

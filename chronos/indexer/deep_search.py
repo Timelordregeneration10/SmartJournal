@@ -211,11 +211,33 @@ async def _run_worker(
         }
 
 
+async def _fetch_graph_context(entity_name: str | None) -> str:
+    """Fetch graph social map for an entity, returning a text summary or empty string."""
+    if not entity_name:
+        return ""
+    try:
+        from chronos.graph.queries import social_map
+        slug = entity_name.lower().replace(" ", "_")
+        data = await social_map(slug)
+        conns = data.get("connections", [])
+        if not conns:
+            return ""
+        lines = []
+        for c in conns[:15]:
+            rel = c.get("relationship", "")
+            name = c.get("name") or c.get("title") or c.get("id", "")
+            lines.append(f"  - {rel}: {name}")
+        return f"\n\nKnowledge graph connections for {entity_name}:\n" + "\n".join(lines)
+    except Exception:
+        return ""
+
+
 async def _synthesize(
     query: str,
     fact_sheets: list[dict],
     vault_sources: list[str],
     connection_trend: dict | None = None,
+    graph_context: str = "",
 ) -> str:
     client = _get_client()
     sheets_text = ""
@@ -241,6 +263,7 @@ async def _synthesize(
         f"Research fact sheets:\n{sheets_text}\n"
         f"Vault sources:\n{sources_text}"
         f"{trend_section}"
+        f"{graph_context}"
     )
     response = await client.chat.completions.create(
         model=settings.openai_model,
@@ -393,7 +416,8 @@ async def deep_search(
                 sources = []
                 for label, fs in zip(window_labels, fact_sheets):
                     sources.append({"quarter": label, "vault_paths": []})
-                answer = await _synthesize(query, fact_sheets, vault_sources, connection_trend)
+                graph_ctx = await _fetch_graph_context(entity_name)
+                answer = await _synthesize(query, fact_sheets, vault_sources, connection_trend, graph_ctx)
                 result: dict[str, Any] = {
                     "query": query,
                     "answer": answer,

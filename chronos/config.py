@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     def rollups_dir(self) -> Path:
         return self.data_dir / "vault" / "rollups"
 
+    @property
+    def kuzu_dir(self) -> Path:
+        return self.data_dir / "kuzu"
+
     def ensure_dirs(self) -> None:
         for d in (
             self.vault_journal_dir,
@@ -58,6 +62,7 @@ class Settings(BaseSettings):
             self.lance_dir,
             self.entities_dir / "people",
             self.rollups_dir,
+            self.kuzu_dir,
         ):
             d.mkdir(parents=True, exist_ok=True)
 

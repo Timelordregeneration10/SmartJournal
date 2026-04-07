@@ -98,6 +98,7 @@ async def index_pending_chat() -> int:
                 await upsert(entry["id"], result.summary, ts)
             except Exception:
                 logger.exception("Vector upsert failed for chat entry %s", entry["id"])
+            await _run_graph_upsert(result, entry["id"], ts, entry["vault_path"])
             indexed += 1
 
     logger.info("Indexed %d pending chat entries.", indexed)
@@ -195,6 +196,41 @@ async def _handle_entity(entity, vault_path: str, entry_id: str) -> None:
     # else: still a candidate, nothing further to do
 
 
+def _map_category_to_node_type(category: str) -> str:
+    """Map indexer entity categories to graph node types."""
+    return {"Person": "Person", "Place": "Location", "Project": "Concept", "Topic": "Concept"}.get(
+        category, "Concept"
+    )
+
+
+async def _run_graph_upsert(result, entry_id: str, timestamp: datetime, vault_path: str) -> None:
+    """Upsert extracted triplets into the Kuzu graph."""
+    if not result.triplets:
+        return
+    try:
+        from chronos.graph.store import Triplet, upsert_triplets
+
+        graph_triplets = [
+            Triplet(
+                subject=t.subject,
+                subject_type=_map_category_to_node_type(t.subject_type),
+                relation=t.relation,
+                object=t.object,
+                object_type=_map_category_to_node_type(t.object_type),
+                date=t.date,
+            )
+            for t in result.triplets
+        ]
+        await upsert_triplets(
+            graph_triplets,
+            entry_id,
+            timestamp.isoformat()[:10],
+            vault_path,
+        )
+    except Exception:
+        logger.exception("Graph upsert failed for entry %s", entry_id)
+
+
 async def _run_indexer(entry_id: str, raw_text: str, timestamp: datetime, vault_path: str) -> None:
     """Shared indexing logic: AI extract → SQLite update → entity candidate routing → vector."""
     try:
@@ -212,3 +248,5 @@ async def _run_indexer(entry_id: str, raw_text: str, timestamp: datetime, vault_
         await upsert(entry_id, result.summary, timestamp)
     except Exception:
         logger.exception("Vector upsert failed for entry %s", entry_id)
+
+    await _run_graph_upsert(result, entry_id, timestamp, vault_path)

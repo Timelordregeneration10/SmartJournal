@@ -187,3 +187,125 @@ async def resolve_time(body: ResolveTimeRequest) -> dict[str, Any]:
 async def vault_day(date: str) -> dict[str, str]:
     """Backwards-compatible alias — returns journal vault for the given date."""
     return await vault_journal_day(date)
+
+
+# ---------------------------------------------------------------------------
+# Graph endpoints
+# ---------------------------------------------------------------------------
+
+
+@app.get("/graph/social-map/{person_slug}")
+async def graph_social_map(person_slug: str) -> dict[str, Any]:
+    """Return all connections for a person node."""
+    from chronos.graph.queries import social_map
+    return await social_map(person_slug)
+
+
+@app.get("/graph/path")
+async def graph_path(
+    from_node: str = Query(..., description="Name of the source person"),
+    to_node: str = Query(..., description="Name of the target person"),
+    max_hops: int = Query(4, ge=1, le=8, description="Maximum path length"),
+) -> dict[str, Any]:
+    """Find paths between two person nodes in the knowledge graph."""
+    from chronos.graph.queries import find_path
+    paths = await find_path(from_node, to_node, max_hops)
+    return {"from": from_node, "to": to_node, "paths": paths}
+
+
+@app.get("/graph/influential")
+async def graph_influential(
+    limit: int = Query(10, ge=1, le=50),
+    date_from: str | None = Query(None, description="Filter from date YYYY-MM-DD"),
+) -> list[dict[str, Any]]:
+    """Return top person nodes ranked by degree centrality."""
+    from chronos.graph.queries import influential_nodes
+    return await influential_nodes(limit=limit, date_from=date_from)
+
+
+@app.get("/graph/community/{node_name}")
+async def graph_community(node_name: str) -> dict[str, Any]:
+    """Return the 2-hop neighborhood of a person node."""
+    from chronos.graph.queries import community_for
+    return await community_for(node_name)
+
+
+class GraphReasonRequest(BaseModel):
+    query: str
+    date_from: str | None = None
+    date_to: str | None = None
+
+
+@app.post("/graph/reason")
+async def graph_reason(body: GraphReasonRequest) -> dict[str, Any]:
+    """Graph-augmented reasoning: extract entities from query, traverse graph, synthesize."""
+    from openai import AsyncOpenAI
+    from chronos.config import settings as cfg
+    from chronos.graph.queries import social_map
+
+    client = AsyncOpenAI(api_key=cfg.openai_api_key)
+
+    # Step 1: Extract entity names from the query
+    extract_resp = await client.chat.completions.create(
+        model=cfg.openai_model,
+        messages=[
+            {"role": "system", "content": (
+                'Extract person names from the query. Return JSON: {"entities": ["name1", "name2"]}'
+            )},
+            {"role": "user", "content": body.query},
+        ],
+        response_format={"type": "json_object"},
+        temperature=0.0,
+    )
+    import json as _json
+    extracted = _json.loads(extract_resp.choices[0].message.content or "{}")
+    entity_names: list[str] = extracted.get("entities", [])
+
+    # Step 2: Gather graph context for each entity
+    graph_sections: list[str] = []
+    for name in entity_names[:5]:
+        slug = name.lower().replace(" ", "_")
+        try:
+            data = await social_map(slug)
+            if data.get("connections"):
+                conns = data["connections"][:15]
+                graph_sections.append(f"Graph for {name}: {_json.dumps(conns, default=str)}")
+        except Exception:
+            pass
+
+    # Step 3: Also run vector search for context
+    hits = await vector_search(body.query, limit=10, date_from=body.date_from, date_to=body.date_to)
+    entry_ids = [h["entry_id"] for h in hits]
+    entries = await get_entries_by_ids(entry_ids) if entry_ids else []
+
+    # Step 4: Synthesize with graph + vector context
+    context_parts: list[str] = []
+    if graph_sections:
+        context_parts.append("KNOWLEDGE GRAPH CONTEXT:\n" + "\n".join(graph_sections))
+    if entries:
+        entry_lines = [f"[{e['timestamp'][:10]}] {e.get('summary', '')}" for e in entries]
+        context_parts.append("JOURNAL ENTRIES:\n" + "\n".join(entry_lines))
+
+    synth_resp = await client.chat.completions.create(
+        model=cfg.openai_model,
+        messages=[
+            {"role": "system", "content": (
+                "You are Chronos, a personal journal assistant with access to a knowledge graph "
+                "of the user's relationships, events, and concepts. Use the graph context and "
+                "journal entries to answer the question. Be concrete — cite names, dates, connections. "
+                "3-6 sentences."
+            )},
+            {"role": "user", "content": (
+                f"Question: {body.query}\n\n" + "\n\n".join(context_parts)
+            )},
+        ],
+        temperature=0.3,
+    )
+
+    return {
+        "query": body.query,
+        "answer": synth_resp.choices[0].message.content or "",
+        "entities_found": entity_names,
+        "graph_context_used": len(graph_sections) > 0,
+        "journal_entries_used": len(entries),
+    }

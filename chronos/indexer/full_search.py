@@ -188,6 +188,25 @@ def _confidence_score(entries: list[dict]) -> float:
     return round(indexed / len(entries), 2)
 
 
+async def _fetch_graph_context(entity_name: str) -> str:
+    """Fetch graph social map for an entity, returning a text summary or empty string."""
+    try:
+        from chronos.graph.queries import social_map
+        slug = entity_name.lower().replace(" ", "_")
+        data = await social_map(slug)
+        conns = data.get("connections", [])
+        if not conns:
+            return ""
+        lines = []
+        for c in conns[:15]:
+            rel = c.get("relationship", "")
+            name = c.get("name") or c.get("title") or c.get("id", "")
+            lines.append(f"  - {rel}: {name}")
+        return f"\n\nKnowledge graph connections for {entity_name}:\n" + "\n".join(lines)
+    except Exception:
+        return ""
+
+
 async def full_search(
     query: str,
     date_from: str | None = None,
@@ -276,17 +295,22 @@ async def full_search(
         _write_cache(cache_key, result)
         return result
 
-    # 7. Inject known entity facts
+    # 7. Inject known entity facts + graph context
     entity_facts = _find_entity_facts(query)
     facts_section = ""
     if entity_facts:
         facts_section = "\n\nKnown facts:\n" + "\n".join(f"- {f}" for f in entity_facts)
+
+    graph_section = ""
+    if entity_name:
+        graph_section = await _fetch_graph_context(entity_name)
 
     user_msg = (
         f"User question: {query}\n\n"
         f"Entry summaries ({len(entries)} entries, {resolved_from} to {resolved_to}):\n"
         f"{summaries_text}"
         f"{facts_section}"
+        f"{graph_section}"
     )
 
     # 8. Single LLM call

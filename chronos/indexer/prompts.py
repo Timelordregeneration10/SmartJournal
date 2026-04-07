@@ -11,7 +11,17 @@ Return exactly this shape:
     {"name": "<name>", "category": "<Person|Place|Project|Topic>", "facts": ["<fact>", "..."]}
   ],
   "tasks": ["<commitment or todo>", "..."],
-  "sentiment": <float between -1.0 (very negative) and 1.0 (very positive)>
+  "sentiment": <float between -1.0 (very negative) and 1.0 (very positive)>,
+  "triplets": [
+    {
+      "subject": "<entity name>",
+      "subject_type": "<Person|Event|Location|Concept>",
+      "relation": "<MET_AT|WORKS_ON|HAPPENED_IN|DESCRIBED_AS|EVOLVED_FROM>",
+      "object": "<entity name>",
+      "object_type": "<Person|Event|Location|Concept|Trait>",
+      "date": "<YYYY-MM-DD or null>"
+    }
+  ]
 }
 
 Rules:
@@ -20,6 +30,13 @@ Rules:
 - Tasks must be action items the user committed to or needs to follow up on.
 - If a field has no entries, return an empty array.
 - sentiment 0.0 = neutral.
+- Triplets capture relationships between entities. Valid type pairings:
+  MET_AT: Person→Event or Person→Location (person attended/visited)
+  WORKS_ON: Person→Concept (person works on a project/topic)
+  HAPPENED_IN: Event→Location (event took place somewhere)
+  DESCRIBED_AS: Person→Trait (a character quality, e.g. "ambitious", "kind")
+  EVOLVED_FROM: Concept→Concept (a project or idea evolved from another)
+- Only include triplets for relationships explicitly stated or strongly implied.
 """
 
 INDEXER_USER_TEMPLATE = """\

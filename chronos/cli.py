@@ -140,6 +140,14 @@ def _import(args: list[str]) -> None:
         print("Skipped vector store rebuild. Run `chronos import <zip> --force` without --no-reembed to rebuild later.")
 
 
+def _graph_rebuild(args: list[str]) -> None:
+    from chronos.graph.rebuild import rebuild_graph
+
+    force = "--force" in args
+    result = asyncio.run(rebuild_graph(force=force))
+    print(f"Graph rebuild complete: {result['entries_processed']} entries, {result['triplets_inserted']} triplets")
+
+
 COMMANDS = {
     "ingest": (_ingest, "ingest <file.txt>  — run full pipeline on a text file (or stdin)"),
     "api": (_api, "api                — start the FastAPI HTTP server"),
@@ -148,6 +156,7 @@ COMMANDS = {
     "export": (_export, "export [out.zip]   — export all journal data to a ZIP archive"),
     "import": (_import, "import <export.zip> [--force] [--no-reembed]  — restore from ZIP"),
     "rollup": (_rollup, "rollup [YYYY-MM] [--backfill]  — generate monthly narrative rollup(s)"),
+    "graph-rebuild": (_graph_rebuild, "graph-rebuild [--force]  — rebuild knowledge graph from all entries"),
 }
 
 
