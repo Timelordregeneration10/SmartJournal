@@ -6,17 +6,35 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Project Chronos — a local-first journaling engine. Users send messages via Telegram (or a REST API) and the system automatically groups them into sessions, indexes them with GPT-4o-mini, and stores them across a 6-layer storage model.
 
+## Monorepo Structure
+
+```
+SmartJournal/
+├── backend/          # Python/FastAPI — Chronos engine
+│   ├── chronos/      # Source code
+│   ├── tests/
+│   ├── data/         # Vault, DB, vectors, graph (gitignored)
+│   └── pyproject.toml
+└── frontend/         # Next.js 16 — Chronos UI
+    ├── app/
+    └── package.json
+```
+
 ## Commands
 
+All backend commands must be run from the `backend/` directory:
+
 ```bash
+cd backend
+
 # Install dependencies
 uv sync
 
 # Run all tests
-uv run pytest
+.venv/bin/python -m pytest tests/
 
 # Run a single test file
-uv run pytest tests/test_session.py -v
+.venv/bin/python -m pytest tests/test_session.py -v
 
 # Ingest a text file through the full pipeline (no Telegram needed)
 uv run chronos ingest tests/fixtures/sample_session.txt
@@ -35,6 +53,18 @@ uv run chronos rollup --backfill
 # Rebuild the Kuzu knowledge graph from all indexed entries
 uv run chronos graph-rebuild
 uv run chronos graph-rebuild --force
+```
+
+Frontend commands run from the `frontend/` directory:
+
+```bash
+cd frontend
+
+pnpm dev           # dev server with Turbopack
+pnpm build         # production build
+pnpm check         # Biome lint + format check
+pnpm check:fix     # auto-fix lint/format issues
+pnpm typecheck     # TypeScript type check
 ```
 
 ## Architecture
@@ -95,7 +125,7 @@ uv run chronos graph-rebuild --force
 
 **Testing gotcha:** `patch.object(settings, ...)` fails on Pydantic BaseSettings (no `__delattr__`). Instead use `patch("chronos.db.queries.settings", MagicMock(db_path=...))` to swap the whole object. Also: lazy imports inside function bodies (`from module import func`) must be patched at the source module (`chronos.indexer.dossier.sweep_and_promote`), not the caller. To make module-level names patchable, import them at the top of the module (not inside functions) — see `chronos/indexer/rollup.py` importing `get_date_range`/`list_entries_range` at module level for this reason.
 
-**Running tests:** Use `.venv/bin/python -m pytest` directly rather than `uv run pytest` — the latter can silently fall back to the system/anaconda Python if `VIRTUAL_ENV` is set from a different project, causing `ModuleNotFoundError` even though packages are installed.
+**Running tests:** Always run from `backend/`. Use `backend/.venv/bin/python -m pytest tests/` directly rather than `uv run pytest` — the latter can silently fall back to the system/anaconda Python if `VIRTUAL_ENV` is set from a different project, causing `ModuleNotFoundError` even though packages are installed.
 
 **Known flaky tests:** `test_rollup.py::test_complete_past_months_excludes_current_month` and `test_complete_past_months_empty_for_current_month_only` are date-dependent and fail when `date.today()` is past the month they were written for. Not a regression — ignore them.
 
