@@ -62,7 +62,7 @@ class Settings(BaseSettings):
             self.lance_dir,
             self.entities_dir / "people",
             self.rollups_dir,
-            self.kuzu_dir,
+            self.kuzu_dir.parent,  # kuzu_dir itself must not exist — Kuzu creates it
         ):
             d.mkdir(parents=True, exist_ok=True)
 

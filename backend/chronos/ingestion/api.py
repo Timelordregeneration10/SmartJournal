@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 
@@ -9,13 +10,21 @@ from pydantic import BaseModel
 import json
 
 from chronos.db.queries import get_candidate, get_entries_by_ids, get_entry, list_candidates, list_entries, mark_candidate_promoted, upsert_entity
+from chronos.db.schema import init_db
 from chronos.indexer.librarian import answer as librarian_answer
 from chronos.indexer.vision import bytes_to_data_uri, describe_image
 from chronos.ingestion.pipeline import ingest_journal
 from chronos.vault.writer import read_chat_day, read_day, read_entry_raw
 from chronos.vector.store import search as vector_search
 
-app = FastAPI(title="Chronos Journal API", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await init_db()
+    yield
+
+
+app = FastAPI(title="Chronos Journal API", version="0.1.0", lifespan=lifespan)
 
 
 class IngestRequest(BaseModel):

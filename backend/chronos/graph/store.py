@@ -54,7 +54,7 @@ def _get_conn() -> kuzu.Connection:
     with _lock:
         if _conn is not None:
             return _conn
-        settings.ensure_dirs()
+        settings.kuzu_dir.parent.mkdir(parents=True, exist_ok=True)
         _db = kuzu.Database(str(settings.kuzu_dir))
         _conn = kuzu.Connection(_db)
         _init_schema(_conn)
