@@ -23,6 +23,9 @@
         "noUnusedImports": "warn",
         "noUnusedVariables": "warn"
       },
+      "suspicious": {
+        "noArrayIndexKey": "off"
+      },
       "a11y": {
         "recommended": true
       }
